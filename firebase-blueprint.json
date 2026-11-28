@@ -1,0 +1,169 @@
+{
+  "entities": {
+    "Admin": {
+      "title": "Admin",
+      "description": "Authorized administrator record granting access to create tests, upload OCR papers, manage answer keys, and view global analytics.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 256 },
+        "addedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "addedBy", "createdAt"]
+    },
+    "User": {
+      "title": "User",
+      "description": "Authenticated user profile storing display details and contact email.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 256 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "Test": {
+      "title": "Test",
+      "description": "Digitized MCQ mock test created by an admin from uploaded question paper images via OCR.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "subject": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 500 },
+        "durationMinutes": { "type": "number" },
+        "marksPerQuestion": { "type": "number" },
+        "negativeMarks": { "type": "number" },
+        "questionCount": { "type": "number" },
+        "totalMarks": { "type": "number" },
+        "status": { "type": "string", "enum": ["draft", "published"] },
+        "questions": { "type": "array" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "title",
+        "subject",
+        "description",
+        "durationMinutes",
+        "marksPerQuestion",
+        "negativeMarks",
+        "questionCount",
+        "totalMarks",
+        "status",
+        "questions",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AnswerKey": {
+      "title": "AnswerKey",
+      "description": "Protected answer key and explanations for a mock test, unlocked for students only after test submission.",
+      "type": "object",
+      "properties": {
+        "testId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "answers": { "type": "array" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["testId", "answers", "createdBy", "updatedAt"]
+    },
+    "Submission": {
+      "title": "Submission",
+      "description": "Immutable submission receipt proving a student completed a mock test, unlocking answer key evaluation.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "testId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "submittedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "testId", "submittedAt"]
+    },
+    "Attempt": {
+      "title": "Attempt",
+      "description": "Graded student attempt with score, accuracy, topic breakdown, difficulty breakdown, and question-by-question responses.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "testId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "testTitle": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "testSubject": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "studentEmail": { "type": "string", "minLength": 3, "maxLength": 256 },
+        "score": { "type": "number" },
+        "totalMarks": { "type": "number" },
+        "percentage": { "type": "number" },
+        "accuracy": { "type": "number" },
+        "correctCount": { "type": "number" },
+        "wrongCount": { "type": "number" },
+        "skippedCount": { "type": "number" },
+        "totalQuestions": { "type": "number" },
+        "timeTakenSeconds": { "type": "number" },
+        "durationMinutes": { "type": "number" },
+        "topicStats": { "type": "array" },
+        "difficultyStats": { "type": "array" },
+        "responses": { "type": "array" },
+        "status": { "type": "string", "enum": ["completed"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "testId",
+        "testTitle",
+        "testSubject",
+        "userId",
+        "studentName",
+        "studentEmail",
+        "score",
+        "totalMarks",
+        "percentage",
+        "accuracy",
+        "correctCount",
+        "wrongCount",
+        "skippedCount",
+        "totalQuestions",
+        "timeTakenSeconds",
+        "durationMinutes",
+        "topicStats",
+        "difficultyStats",
+        "responses",
+        "status",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Authorized admin accounts."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Private user profiles."
+    },
+    "/tests/{testId}": {
+      "schema": { "$ref": "#/entities/Test" },
+      "description": "Mock test papers and digitized MCQ questions."
+    },
+    "/tests/{testId}/answerKeys/{keyId}": {
+      "schema": { "$ref": "#/entities/AnswerKey" },
+      "description": "Protected answer keys and explanations for each mock test."
+    },
+    "/submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/Submission" },
+      "description": "Immutable submission receipts unlocking post-exam answer key evaluation."
+    },
+    "/attempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/Attempt" },
+      "description": "Graded student mock test attempts and analytics."
+    }
+  }
+}

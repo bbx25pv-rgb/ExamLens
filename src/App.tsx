@@ -1,0 +1,316 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
+import { auth, testConnection } from './lib/firebase';
+import {
+  checkIsAdmin,
+  submitAndGradeTest,
+  subscribeAllAttemptsAdmin,
+  subscribeAllTestsAdmin,
+  subscribeMyAttempts,
+  subscribePublishedTests,
+  syncUserProfile,
+} from './lib/examService';
+import type { MockTest, TestAttempt } from './types/exam';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { Navbar, type AppTab } from './components/Navbar';
+import { TestCatalogView } from './components/TestCatalogView';
+import { QuizRunnerView } from './components/QuizRunnerView';
+import { ResultAnalyticsView } from './components/ResultAnalyticsView';
+import { StudentDashboardView } from './components/StudentDashboardView';
+import { AdminStudioView } from './components/AdminStudioView';
+import { AuthModal } from './components/AuthModal';
+
+function ExamLensApp() {
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const authResolverRef = useRef<((user: User | null) => void) | null>(null);
+
+  const [activeTab, setActiveTab] = useState<AppTab>('tests');
+  const [publishedTests, setPublishedTests] = useState<MockTest[]>([]);
+  const [testsLoading, setTestsLoading] = useState(true);
+
+  const [adminTests, setAdminTests] = useState<MockTest[]>([]);
+  const [allAttempts, setAllAttempts] = useState<TestAttempt[]>([]);
+  const [myAttempts, setMyAttempts] = useState<TestAttempt[]>([]);
+  const [attemptsLoading, setAttemptsLoading] = useState(false);
+
+  // Active quiz / result overlay state
+  const [activeTest, setActiveTest] = useState<MockTest | null>(null);
+  const [activeAttempt, setActiveAttempt] = useState<TestAttempt | null>(null);
+  const [activeAttemptTest, setActiveAttemptTest] = useState<MockTest | undefined>(undefined);
+  const [submittingQuiz, setSubmittingQuiz] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  useEffect(() => {
+    void testConnection();
+  }, []);
+
+  const syncVerifiedSession = useCallback(async (nextUser: User | null) => {
+    if (nextUser && nextUser.emailVerified) {
+      try {
+        await syncUserProfile(nextUser);
+        const adminFlag = await checkIsAdmin(nextUser);
+        setIsAdmin(adminFlag);
+      } catch (err) {
+        console.error('Failed to sync profile:', err);
+        setIsAdmin(false);
+      }
+    } else {
+      setIsAdmin(false);
+      setMyAttempts([]);
+      setAdminTests([]);
+      setAllAttempts([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (nextUser) => {
+      setUser(nextUser);
+      await syncVerifiedSession(nextUser);
+      setAuthReady(true);
+    });
+    return () => unsub();
+  }, [syncVerifiedSession]);
+
+  useEffect(() => {
+    setTestsLoading(true);
+    const unsub = subscribePublishedTests(
+      (list) => {
+        setPublishedTests(list);
+        setTestsLoading(false);
+      },
+      () => {
+        setTestsLoading(false);
+      },
+    );
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    if (!authReady || !user || !user.emailVerified) return;
+    setAttemptsLoading(true);
+    const unsub = subscribeMyAttempts(
+      user.uid,
+      (list) => {
+        setMyAttempts(list);
+        setAttemptsLoading(false);
+      },
+      () => {
+        setAttemptsLoading(false);
+      },
+    );
+    return () => unsub();
+  }, [authReady, user]);
+
+  useEffect(() => {
+    if (!authReady || !user || !user.emailVerified || !isAdmin) return;
+    const unsubTests = subscribeAllTestsAdmin((list) => setAdminTests(list));
+    const unsubAttempts = subscribeAllAttemptsAdmin((list) => setAllAttempts(list));
+    return () => {
+      unsubTests();
+      unsubAttempts();
+    };
+  }, [authReady, user, isAdmin]);
+
+  const testsById = useMemo(() => {
+    const map = new Map<string, MockTest>();
+    for (const t of publishedTests) map.set(t.id, t);
+    for (const t of adminTests) map.set(t.id, t);
+    return map;
+  }, [publishedTests, adminTests]);
+
+  const handleOpenAuthModal = useCallback((): Promise<User | null> => {
+    setAuthModalOpen(true);
+    return new Promise<User | null>((resolve) => {
+      authResolverRef.current = resolve;
+    });
+  }, []);
+
+  const handleAuthModalClose = () => {
+    setAuthModalOpen(false);
+    authResolverRef.current?.(null);
+    authResolverRef.current = null;
+  };
+
+  const handleAuthSuccess = (signedInUser: User) => {
+    setUser(signedInUser);
+    setAuthModalOpen(false);
+    authResolverRef.current?.(signedInUser);
+    authResolverRef.current = null;
+  };
+
+  const handleVerificationReloaded = (refreshedUser: User) => {
+    setUser(refreshedUser);
+    void syncVerifiedSession(refreshedUser);
+  };
+
+  const handleSignOut = useCallback(async () => {
+    setAuthLoading(true);
+    try {
+      await signOut(auth);
+      setActiveTest(null);
+      setActiveAttempt(null);
+    } finally {
+      setAuthLoading(false);
+    }
+  }, []);
+
+  const handleSelectTab = (tab: AppTab) => {
+    setActiveTest(null);
+    setActiveAttempt(null);
+    setActiveTab(tab);
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  };
+
+  const handleStartTest = (test: MockTest) => {
+    setSubmitError(null);
+    setActiveAttempt(null);
+    setActiveTest(test);
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  };
+
+  const handleSubmitQuiz = async (payload: {
+    selections: Record<string, number>;
+    markedIds: Record<string, boolean>;
+    questionTimes: Record<string, number>;
+    totalTimeTakenSeconds: number;
+  }) => {
+    if (!activeTest) return;
+    setSubmittingQuiz(true);
+    setSubmitError(null);
+    try {
+      const attempt = await submitAndGradeTest({
+        test: activeTest,
+        ...payload,
+      });
+      setActiveAttemptTest(activeTest);
+      setActiveTest(null);
+      setActiveAttempt(attempt);
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error ? err.message : 'Could not submit test. Please try again.',
+      );
+    } finally {
+      setSubmittingQuiz(false);
+    }
+  };
+
+  const handleOpenAttempt = (attempt: TestAttempt, explicitTest?: MockTest) => {
+    setActiveTest(null);
+    setActiveAttemptTest(explicitTest ?? testsById.get(attempt.testId));
+    setActiveAttempt(attempt);
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  };
+
+  const isInQuiz = Boolean(activeTest);
+  const unverifiedSignedInUser = user && !user.emailVerified ? user : null;
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
+      <Navbar
+        activeTab={activeTab}
+        onSelectTab={handleSelectTab}
+        user={user}
+        isAdmin={isAdmin}
+        onSignIn={() => void handleOpenAuthModal()}
+        onSignOut={() => void handleSignOut()}
+        authLoading={authLoading}
+        hideMobileBottomBar={isInQuiz}
+      />
+
+      {unverifiedSignedInUser && (
+        <div className="bg-amber-50 border-b border-amber-200">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm text-amber-900">
+            <span>
+              Verify <span className="font-semibold">{unverifiedSignedInUser.email}</span> to save test scores and access analytics.
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleOpenAuthModal()}
+              className="px-3 py-1.5 rounded-lg bg-amber-900 text-white text-xs font-medium cursor-pointer"
+            >
+              Verify Email
+            </button>
+          </div>
+        </div>
+      )}
+
+      <main className={`flex-1 ${isInQuiz ? '' : 'pb-20 md:pb-12'}`}>
+        {activeTest ? (
+          <QuizRunnerView
+            test={activeTest}
+            user={user}
+            submitting={submittingQuiz}
+            submitError={submitError}
+            onSignIn={handleOpenAuthModal}
+            onSubmit={handleSubmitQuiz}
+            onExit={() => setActiveTest(null)}
+          />
+        ) : activeAttempt ? (
+          <ResultAnalyticsView
+            attempt={activeAttempt}
+            test={activeAttemptTest ?? testsById.get(activeAttempt.testId)}
+            onBack={() => setActiveAttempt(null)}
+            onRetake={(t) => handleStartTest(t)}
+          />
+        ) : activeTab === 'tests' ? (
+          <TestCatalogView
+            tests={publishedTests}
+            loading={testsLoading}
+            myAttempts={myAttempts}
+            isAdmin={isAdmin}
+            onStartTest={handleStartTest}
+            onViewAttempt={(att) => handleOpenAttempt(att)}
+            onGoToAdmin={() => handleSelectTab('admin')}
+          />
+        ) : activeTab === 'results' || activeTab === 'analytics' ? (
+          <StudentDashboardView
+            mode={activeTab}
+            user={user && user.emailVerified ? user : null}
+            attempts={myAttempts}
+            testsById={testsById}
+            loading={attemptsLoading}
+            onSignIn={() => void handleOpenAuthModal()}
+            onSelectAttempt={(att) => handleOpenAttempt(att)}
+            onBrowseTests={() => handleSelectTab('tests')}
+          />
+        ) : (
+          <AdminStudioView
+            user={user && user.emailVerified ? user : null}
+            isAdmin={isAdmin}
+            adminTests={adminTests}
+            allAttempts={allAttempts}
+            onSignIn={() => void handleOpenAuthModal()}
+            onInspectAttempt={(att, t) => handleOpenAttempt(att, t)}
+          />
+        )}
+      </main>
+
+      <AuthModal
+        isOpen={authModalOpen}
+        unverifiedUser={unverifiedSignedInUser}
+        onClose={handleAuthModalClose}
+        onSuccess={handleAuthSuccess}
+        onVerificationReloaded={handleVerificationReloaded}
+      />
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <ExamLensApp />
+    </ErrorBoundary>
+  );
+}

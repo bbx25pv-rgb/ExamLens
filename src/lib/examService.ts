@@ -1,0 +1,399 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import type { User } from 'firebase/auth';
+import {
+  auth,
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  db,
+  handleFirestoreError,
+  OperationType,
+} from './firebase';
+import type {
+  AnswerEntry,
+  MockTest,
+  OcrDraftQuestion,
+  QuizQuestion,
+  TestAttempt,
+} from '../types/exam';
+import { gradeAttempt } from './grading';
+
+function sortByTimestampDesc<T extends { updatedAt?: unknown; createdAt?: unknown }>(items: T[]): T[] {
+  const getMillis = (val: unknown): number => {
+    if (!val) return 0;
+    if (typeof val === 'object' && val !== null && 'toMillis' in val && typeof (val as { toMillis: () => number }).toMillis === 'function') {
+      return (val as { toMillis: () => number }).toMillis();
+    }
+    return 0;
+  };
+  return [...items].sort((a, b) => {
+    const aMs = getMillis(a.updatedAt ?? a.createdAt);
+    const bMs = getMillis(b.updatedAt ?? b.createdAt);
+    return bMs - aMs;
+  });
+}
+
+export async function syncUserProfile(user: User): Promise<void> {
+  const path = `users/${user.uid}`;
+  const ref = doc(db, 'users', user.uid);
+  try {
+    const snap = await getDoc(ref);
+    const displayName = (user.displayName || user.email?.split('@')[0] || 'Student').slice(0, 120);
+    const email = (user.email || '').slice(0, 256);
+    const photoURL = (user.photoURL || '').slice(0, 500);
+
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        uid: user.uid,
+        displayName,
+        email,
+        photoURL,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        displayName,
+        email,
+        photoURL,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function checkIsAdmin(user: User | null): Promise<boolean> {
+  if (!user) return false;
+  if (user.emailVerified && user.email === BOOTSTRAPPED_ADMIN_EMAIL) {
+    return true;
+  }
+  const path = `admins/${user.uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'admins', user.uid));
+    return snap.exists();
+  } catch {
+    return false;
+  }
+}
+
+export function subscribePublishedTests(
+  onData: (tests: MockTest[]) => void,
+  onError?: (err: Error) => void,
+): Unsubscribe {
+  const path = 'tests';
+  const q = query(collection(db, path), where('status', '==', 'published'));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs.map((d) => d.data() as MockTest);
+      onData(sortByTimestampDesc(list));
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (err) {
+        onError?.(err as Error);
+      }
+    },
+  );
+}
+
+export function subscribeAllTestsAdmin(
+  onData: (tests: MockTest[]) => void,
+  onError?: (err: Error) => void,
+): Unsubscribe {
+  const path = 'tests';
+  return onSnapshot(
+    collection(db, path),
+    (snapshot) => {
+      const list = snapshot.docs.map((d) => d.data() as MockTest);
+      onData(sortByTimestampDesc(list));
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (err) {
+        onError?.(err as Error);
+      }
+    },
+  );
+}
+
+export function subscribeMyAttempts(
+  userId: string,
+  onData: (attempts: TestAttempt[]) => void,
+  onError?: (err: Error) => void,
+): Unsubscribe {
+  const path = 'attempts';
+  const q = query(collection(db, path), where('userId', '==', userId));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs.map((d) => d.data() as TestAttempt);
+      onData(sortByTimestampDesc(list));
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (err) {
+        onError?.(err as Error);
+      }
+    },
+  );
+}
+
+export function subscribeAllAttemptsAdmin(
+  onData: (attempts: TestAttempt[]) => void,
+  onError?: (err: Error) => void,
+): Unsubscribe {
+  const path = 'attempts';
+  return onSnapshot(
+    collection(db, path),
+    (snapshot) => {
+      const list = snapshot.docs.map((d) => d.data() as TestAttempt);
+      onData(sortByTimestampDesc(list));
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (err) {
+        onError?.(err as Error);
+      }
+    },
+  );
+}
+
+export async function getTestAnswerKeyAdmin(testId: string): Promise<AnswerEntry[]> {
+  const path = `tests/${testId}/answerKeys/key`;
+  try {
+    const snap = await getDoc(doc(db, 'tests', testId, 'answerKeys', 'key'));
+    if (!snap.exists()) return [];
+    const data = snap.data() as { answers?: AnswerEntry[] };
+    return data.answers ?? [];
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export interface SaveTestPayload {
+  existingTestId?: string;
+  title: string;
+  subject: string;
+  description: string;
+  durationMinutes: number;
+  marksPerQuestion: number;
+  negativeMarks: number;
+  status: 'draft' | 'published';
+  draftQuestions: OcrDraftQuestion[];
+}
+
+export async function saveMockTestWithKey(payload: SaveTestPayload): Promise<string> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('You must be signed in as an admin.');
+
+  const testId = payload.existingTestId || `test_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const sanitizedQuestions: QuizQuestion[] = payload.draftQuestions.slice(0, 150).map((q, idx) => ({
+    id: (q.id || `q_${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '_'),
+    number: idx + 1,
+    text: q.text.trim().slice(0, 2000),
+    options: [
+      (q.options[0] || 'Option A').trim().slice(0, 500),
+      (q.options[1] || 'Option B').trim().slice(0, 500),
+      (q.options[2] || 'Option C').trim().slice(0, 500),
+      (q.options[3] || 'Option D').trim().slice(0, 500),
+    ],
+    topic: (q.topic || payload.subject || 'General').trim().slice(0, 80),
+    difficulty: q.difficulty || 'Medium',
+    marks: Math.max(1, Math.min(100, Number(q.marks) || payload.marksPerQuestion || 1)),
+  }));
+
+  const answers: AnswerEntry[] = payload.draftQuestions.slice(0, 150).map((q, idx) => ({
+    questionId: sanitizedQuestions[idx].id,
+    correctIndex: q.correctIndex >= 0 && q.correctIndex <= 3 ? q.correctIndex : 0,
+    explanation: (q.explanation || '').trim().slice(0, 1000),
+  }));
+
+  const questionCount = sanitizedQuestions.length;
+  const totalMarks = sanitizedQuestions.reduce((acc, q) => acc + q.marks, 0);
+
+  const testRef = doc(db, 'tests', testId);
+  const keyRef = doc(db, 'tests', testId, 'answerKeys', 'key');
+  const testPath = `tests/${testId}`;
+
+  try {
+    const existingSnap = payload.existingTestId ? await getDoc(testRef) : null;
+
+    if (existingSnap && existingSnap.exists()) {
+      await updateDoc(testRef, {
+        title: payload.title.trim().slice(0, 160),
+        subject: payload.subject.trim().slice(0, 80),
+        description: payload.description.trim().slice(0, 500),
+        durationMinutes: Math.max(1, Math.min(300, Math.round(payload.durationMinutes))),
+        marksPerQuestion: Math.max(1, Math.min(100, Number(payload.marksPerQuestion))),
+        negativeMarks: Math.max(0, Math.min(50, Number(payload.negativeMarks))),
+        questionCount,
+        totalMarks,
+        status: payload.status,
+        questions: sanitizedQuestions,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(testRef, {
+        id: testId,
+        title: payload.title.trim().slice(0, 160),
+        subject: payload.subject.trim().slice(0, 80),
+        description: payload.description.trim().slice(0, 500),
+        durationMinutes: Math.max(1, Math.min(300, Math.round(payload.durationMinutes))),
+        marksPerQuestion: Math.max(1, Math.min(100, Number(payload.marksPerQuestion))),
+        negativeMarks: Math.max(0, Math.min(50, Number(payload.negativeMarks))),
+        questionCount,
+        totalMarks,
+        status: payload.status,
+        questions: sanitizedQuestions,
+        createdBy: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    const keySnap = await getDoc(keyRef);
+    if (keySnap.exists()) {
+      await updateDoc(keyRef, {
+        answers,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(keyRef, {
+        testId,
+        answers,
+        createdBy: user.uid,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    return testId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, testPath);
+  }
+}
+
+export async function toggleTestStatus(test: MockTest, nextStatus: 'draft' | 'published'): Promise<void> {
+  const path = `tests/${test.id}`;
+  try {
+    await updateDoc(doc(db, 'tests', test.id), {
+      status: nextStatus,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteMockTest(testId: string): Promise<void> {
+  const keyPath = `tests/${testId}/answerKeys/key`;
+  const testPath = `tests/${testId}`;
+  try {
+    const keySnap = await getDoc(doc(db, 'tests', testId, 'answerKeys', 'key'));
+    if (keySnap.exists()) {
+      await deleteDoc(doc(db, 'tests', testId, 'answerKeys', 'key'));
+    }
+    await deleteDoc(doc(db, 'tests', testId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, keyPath + ' / ' + testPath);
+  }
+}
+
+export async function submitAndGradeTest(params: {
+  test: MockTest;
+  selections: Record<string, number>;
+  markedIds: Record<string, boolean>;
+  questionTimes: Record<string, number>;
+  totalTimeTakenSeconds: number;
+}): Promise<TestAttempt> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('Please sign in with Google to submit and view your instant analytics.');
+  }
+
+  const { test, selections, markedIds, questionTimes, totalTimeTakenSeconds } = params;
+  const submissionId = `${user.uid}_${test.id}`;
+  const subRef = doc(db, 'submissions', submissionId);
+
+  try {
+    const existingSub = await getDoc(subRef);
+    if (!existingSub.exists()) {
+      await setDoc(subRef, {
+        userId: user.uid,
+        testId: test.id,
+        submittedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `submissions/${submissionId}`);
+  }
+
+  let answers: AnswerEntry[] = [];
+  const keyPath = `tests/${test.id}/answerKeys/key`;
+  try {
+    const keySnap = await getDoc(doc(db, 'tests', test.id, 'answerKeys', 'key'));
+    if (keySnap.exists()) {
+      const data = keySnap.data() as { answers?: AnswerEntry[] };
+      answers = data.answers ?? [];
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, keyPath);
+  }
+
+  const attemptId = `att_${user.uid.slice(0, 8)}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const graded = gradeAttempt({
+    attemptId,
+    test,
+    answers,
+    selections,
+    markedIds,
+    questionTimes,
+    totalTimeTakenSeconds,
+    userId: user.uid,
+    studentName: user.displayName || user.email?.split('@')[0] || 'Student',
+    studentEmail: user.email || 'student@example.com',
+  });
+
+  const attemptPath = `attempts/${attemptId}`;
+  try {
+    await setDoc(doc(db, 'attempts', attemptId), {
+      ...graded,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, attemptPath);
+  }
+
+  return {
+    ...graded,
+    createdAt: new Date(),
+  };
+}
+
+export async function fetchAttemptsForTestAdmin(testId: string): Promise<TestAttempt[]> {
+  const path = 'attempts';
+  try {
+    const q = query(collection(db, path), where('testId', '==', testId));
+    const snap = await getDocs(q);
+    return sortByTimestampDesc(snap.docs.map((d) => d.data() as TestAttempt));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}

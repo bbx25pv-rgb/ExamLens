@@ -1,0 +1,1186 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  BarChart3,
+  CheckCircle2,
+  Edit3,
+  Eye,
+  FileCheck2,
+  ImagePlus,
+  Loader2,
+  LogIn,
+  Plus,
+  ShieldAlert,
+  Trash2,
+  UploadCloud,
+  X,
+} from 'lucide-react';
+import type { User } from 'firebase/auth';
+import type { DifficultyLevel, MockTest, OcrDraftQuestion, TestAttempt } from '../types/exam';
+import { processImageFile, type CompressedImage } from '../lib/imageUtils';
+import {
+  deleteMockTest,
+  getTestAnswerKeyAdmin,
+  saveMockTestWithKey,
+  toggleTestStatus,
+} from '../lib/examService';
+import { formatDuration, formatTimestamp } from '../lib/grading';
+
+interface AdminStudioViewProps {
+  user: User | null;
+  isAdmin: boolean;
+  adminTests: MockTest[];
+  allAttempts: TestAttempt[];
+  onSignIn: () => void;
+  onInspectAttempt: (attempt: TestAttempt, test?: MockTest) => void;
+}
+
+type AdminSubTab = 'ocr' | 'manage' | 'analytics';
+const OPTION_LETTERS = ['A', 'B', 'C', 'D'] as const;
+
+export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
+  user,
+  isAdmin,
+  adminTests,
+  allAttempts,
+  onSignIn,
+  onInspectAttempt,
+}) => {
+  const [subTab, setSubTab] = useState<AdminSubTab>('ocr');
+
+  // Upload & OCR states
+  const [paperImages, setPaperImages] = useState<CompressedImage[]>([]);
+  const [answerKeyImages, setAnswerKeyImages] = useState<CompressedImage[]>([]);
+  const [ocrLoading, setOcrLoading] = useState(false);
+  const [answerOcrLoading, setAnswerOcrLoading] = useState(false);
+  const [ocrError, setOcrError] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+
+  // Quiz Editor states
+  const [editingTestId, setEditingTestId] = useState<string | undefined>(undefined);
+  const [title, setTitle] = useState('');
+  const [subject, setSubject] = useState('');
+  const [description, setDescription] = useState('');
+  const [durationMinutes, setDurationMinutes] = useState(30);
+  const [marksPerQuestion, setMarksPerQuestion] = useState(4);
+  const [negativeMarks, setNegativeMarks] = useState(1);
+  const [draftQuestions, setDraftQuestions] = useState<OcrDraftQuestion[]>([]);
+  const [savingStatus, setSavingStatus] = useState<'draft' | 'published' | null>(null);
+
+  // Manage & Analytics states
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [selectedAnalyticsTestId, setSelectedAnalyticsTestId] = useState<string>('all');
+
+  const paperInputRef = useRef<HTMLInputElement>(null);
+  const keyInputRef = useRef<HTMLInputElement>(null);
+  const editorKeyInputRef = useRef<HTMLInputElement>(null);
+
+  const unassignedAnswerCount = useMemo(
+    () => draftQuestions.filter((q) => q.correctIndex < 0 || q.correctIndex > 3).length,
+    [draftQuestions],
+  );
+
+  const handlePaperFilesSelected = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setOcrError(null);
+    try {
+      const processed = await Promise.all(
+        Array.from(files)
+          .slice(0, 10 - paperImages.length)
+          .map((f) => processImageFile(f)),
+      );
+      setPaperImages((prev) => [...prev, ...processed]);
+    } catch (err) {
+      setOcrError(err instanceof Error ? err.message : 'Failed to process image file.');
+    }
+  };
+
+  const handleKeyFilesSelected = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setOcrError(null);
+    try {
+      const processed = await Promise.all(
+        Array.from(files)
+          .slice(0, 6 - answerKeyImages.length)
+          .map((f) => processImageFile(f)),
+      );
+      setAnswerKeyImages((prev) => [...prev, ...processed]);
+    } catch (err) {
+      setOcrError(err instanceof Error ? err.message : 'Failed to process answer key image.');
+    }
+  };
+
+  const handleRunOcr = async () => {
+    if (paperImages.length === 0) {
+      setOcrError('Please upload at least one question paper image first.');
+      return;
+    }
+    setOcrLoading(true);
+    setOcrError(null);
+    setStatusNotice(null);
+
+    try {
+      const res = await fetch('/api/ocr/extract', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          images: paperImages.map((img) => ({ data: img.data, mimeType: img.mimeType })),
+          answerKeyImages: answerKeyImages.map((img) => ({ data: img.data, mimeType: img.mimeType })),
+          defaultSubject: subject.trim() || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'OCR extraction failed.');
+      }
+
+      const extracted: OcrDraftQuestion[] = (data.questions || []).map(
+        (
+          q: {
+            number?: number;
+            text?: string;
+            options?: string[];
+            topic?: string;
+            difficulty?: DifficultyLevel;
+            correctIndex?: number;
+            explanation?: string;
+          },
+          idx: number,
+        ) => {
+          const opts = Array.isArray(q.options) ? q.options : [];
+          return {
+            id: `q_${idx + 1}_${Date.now().toString(36).slice(-4)}`,
+            number: q.number || idx + 1,
+            text: q.text || '',
+            options: [
+              opts[0] || 'Option A',
+              opts[1] || 'Option B',
+              opts[2] || 'Option C',
+              opts[3] || 'Option D',
+            ],
+            topic: q.topic || data.suggestedSubject || 'General',
+            difficulty: q.difficulty || 'Medium',
+            marks: marksPerQuestion,
+            correctIndex: typeof q.correctIndex === 'number' ? q.correctIndex : -1,
+            explanation: q.explanation || '',
+          };
+        },
+      );
+
+      setTitle((prev) => prev || data.suggestedTitle || 'Digitized Mock Test');
+      setSubject((prev) => prev || data.suggestedSubject || 'General');
+      setDraftQuestions(extracted);
+      setStatusNotice(
+        `Extracted ${extracted.length} MCQ questions via OCR. Review questions and verify the answer key below before publishing.`,
+      );
+    } catch (err) {
+      setOcrError(err instanceof Error ? err.message : 'OCR request failed.');
+    } finally {
+      setOcrLoading(false);
+    }
+  };
+
+  const handleApplyAnswerKeyImage = async (files: FileList | null) => {
+    if (!files || files.length === 0 || draftQuestions.length === 0) return;
+    setAnswerOcrLoading(true);
+    setOcrError(null);
+
+    try {
+      const processed = await Promise.all(
+        Array.from(files)
+          .slice(0, 6)
+          .map((f) => processImageFile(f)),
+      );
+      const res = await fetch('/api/ocr/answer-key', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          images: processed.map((img) => ({ data: img.data, mimeType: img.mimeType })),
+          questionNumbers: draftQuestions.map((q) => q.number),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Answer key OCR failed.');
+      }
+
+      const answerMap = new Map<number, { correctIndex: number; explanation: string }>();
+      for (const item of data.answers || []) {
+        if (typeof item.number === 'number' && typeof item.correctIndex === 'number') {
+          answerMap.set(item.number, {
+            correctIndex: item.correctIndex,
+            explanation: item.explanation || '',
+          });
+        }
+      }
+
+      let matched = 0;
+      setDraftQuestions((prev) =>
+        prev.map((q) => {
+          const hit = answerMap.get(q.number);
+          if (hit && hit.correctIndex >= 0 && hit.correctIndex <= 3) {
+            matched += 1;
+            return {
+              ...q,
+              correctIndex: hit.correctIndex,
+              explanation: hit.explanation || q.explanation,
+            };
+          }
+          return q;
+        }),
+      );
+      setStatusNotice(`Matched ${matched} answer keys from uploaded answer sheet.`);
+    } catch (err) {
+      setOcrError(err instanceof Error ? err.message : 'Failed to extract answer key.');
+    } finally {
+      setAnswerOcrLoading(false);
+      if (editorKeyInputRef.current) editorKeyInputRef.current.value = '';
+    }
+  };
+
+  const handleAddBlankQuestion = () => {
+    const nextNum = draftQuestions.length + 1;
+    setDraftQuestions((prev) => [
+      ...prev,
+      {
+        id: `q_${nextNum}_${Date.now().toString(36).slice(-4)}`,
+        number: nextNum,
+        text: '',
+        options: ['', '', '', ''],
+        topic: subject.trim() || 'General',
+        difficulty: 'Medium',
+        marks: marksPerQuestion,
+        correctIndex: 0,
+        explanation: '',
+      },
+    ]);
+    if (!title) setTitle('New Mock Test');
+    if (!subject) setSubject('General');
+  };
+
+  const handleSaveTest = async (targetStatus: 'draft' | 'published') => {
+    setOcrError(null);
+    setStatusNotice(null);
+
+    if (title.trim().length < 2) {
+      setOcrError('Please enter a test title (at least 2 characters).');
+      return;
+    }
+    if (subject.trim().length < 2) {
+      setOcrError('Please enter a subject name (at least 2 characters).');
+      return;
+    }
+    if (draftQuestions.length === 0) {
+      setOcrError('Please extract or add at least 1 question before saving.');
+      return;
+    }
+    if (targetStatus === 'published' && unassignedAnswerCount > 0) {
+      setOcrError(
+        `Please select a correct answer (A, B, C, or D) for all ${unassignedAnswerCount} remaining question(s) before publishing.`,
+      );
+      return;
+    }
+    const emptyStem = draftQuestions.find((q) => q.text.trim().length === 0);
+    if (emptyStem) {
+      setOcrError(`Question #${emptyStem.number} has empty text.`);
+      return;
+    }
+
+    setSavingStatus(targetStatus);
+    try {
+      await saveMockTestWithKey({
+        existingTestId: editingTestId,
+        title,
+        subject,
+        description,
+        durationMinutes,
+        marksPerQuestion,
+        negativeMarks,
+        status: targetStatus,
+        draftQuestions,
+      });
+
+      setStatusNotice(
+        targetStatus === 'published'
+          ? 'Mock test published! Students can now access and attempt it immediately.'
+          : 'Mock test saved as draft.',
+      );
+      setEditingTestId(undefined);
+      setPaperImages([]);
+      setAnswerKeyImages([]);
+      setDraftQuestions([]);
+      setTitle('');
+      setSubject('');
+      setDescription('');
+      setSubTab('manage');
+    } catch (err) {
+      setOcrError(err instanceof Error ? err.message : 'Failed to save mock test.');
+    } finally {
+      setSavingStatus(null);
+    }
+  };
+
+  const handleLoadTestForEdit = async (test: MockTest) => {
+    setOcrError(null);
+    setStatusNotice(null);
+    const keyEntries = await getTestAnswerKeyAdmin(test.id);
+    const keyMap = new Map(keyEntries.map((k) => [k.questionId, k]));
+
+    setEditingTestId(test.id);
+    setTitle(test.title);
+    setSubject(test.subject);
+    setDescription(test.description);
+    setDurationMinutes(test.durationMinutes);
+    setMarksPerQuestion(test.marksPerQuestion);
+    setNegativeMarks(test.negativeMarks);
+    setDraftQuestions(
+      test.questions.map((q) => {
+        const key = keyMap.get(q.id);
+        return {
+          ...q,
+          correctIndex: key ? key.correctIndex : 0,
+          explanation: key ? key.explanation : '',
+        };
+      }),
+    );
+    setSubTab('ocr');
+  };
+
+  // Filtered analytics for Admin Analytics Tab
+  const analyticsData = useMemo(() => {
+    const filtered =
+      selectedAnalyticsTestId === 'all'
+        ? allAttempts
+        : allAttempts.filter((a) => a.testId === selectedAnalyticsTestId);
+
+    if (filtered.length === 0) {
+      return {
+        filtered,
+        avgPct: 0,
+        topPct: 0,
+        avgTime: 0,
+        hardestQuestions: [] as { testTitle: string; qNum: number; missRate: number; attempts: number }[],
+      };
+    }
+
+    const avgPct =
+      Math.round((filtered.reduce((acc, a) => acc + a.percentage, 0) / filtered.length) * 10) / 10;
+    const topPct = Math.max(...filtered.map((a) => a.percentage));
+    const avgTime = Math.round(
+      filtered.reduce((acc, a) => acc + a.timeTakenSeconds, 0) / filtered.length,
+    );
+
+    // Aggregate miss rates per question when a specific test is selected
+    const qMissMap = new Map<string, { testTitle: string; qNum: number; missed: number; total: number }>();
+    for (const att of filtered) {
+      for (const r of att.responses || []) {
+        const key = `${att.testId}__${r.questionNumber}`;
+        const cur = qMissMap.get(key) ?? {
+          testTitle: att.testTitle,
+          qNum: r.questionNumber,
+          missed: 0,
+          total: 0,
+        };
+        cur.total += 1;
+        if (!r.isCorrect) cur.missed += 1;
+        qMissMap.set(key, cur);
+      }
+    }
+
+    const hardestQuestions = Array.from(qMissMap.values())
+      .map((item) => ({
+        testTitle: item.testTitle,
+        qNum: item.qNum,
+        missRate: item.total > 0 ? Math.round((item.missed / item.total) * 100) : 0,
+        attempts: item.total,
+      }))
+      .sort((a, b) => b.missRate - a.missRate)
+      .slice(0, 6);
+
+    return { filtered, avgPct, topPct, avgTime, hardestQuestions };
+  }, [allAttempts, selectedAnalyticsTestId]);
+
+  if (!user) {
+    return (
+      <div className="max-w-xl mx-auto px-4 py-12">
+        <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center">
+          <UploadCloud className="w-10 h-10 text-blue-600 mx-auto mb-3" />
+          <h1 className="font-display text-xl font-bold text-slate-900">
+            Admin Studio Sign In
+          </h1>
+          <p className="mt-2 text-sm text-slate-600 leading-relaxed">
+            Sign in with your authorized administrator account to upload question paper images, run OCR digitization, set answer keys, and inspect student analytics.
+          </p>
+          <button
+            type="button"
+            onClick={onSignIn}
+            className="mt-6 min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium cursor-pointer"
+          >
+            <LogIn className="w-4 h-4" />
+            <span>Sign In or Sign Up</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAdmin) {
+    return (
+      <div className="max-w-xl mx-auto px-4 py-12">
+        <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center">
+          <ShieldAlert className="w-10 h-10 text-amber-600 mx-auto mb-3" />
+          <h1 className="font-display text-xl font-bold text-slate-900">
+            Administrator Access Required
+          </h1>
+          <p className="mt-2 text-sm text-slate-600 leading-relaxed">
+            You are signed in as <span className="font-medium text-slate-900">{user.email}</span>, which has student permissions. Please sign in with the authorized admin account to upload question papers and manage answer keys.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 md:py-10 space-y-6">
+      {/* Header & Sub-Navigation */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900">
+            Admin OCR Studio
+          </h1>
+          <p className="text-sm text-slate-600 mt-1">
+            Upload question paper and answer key images to auto-generate mobile-ready MCQ mock tests.
+          </p>
+        </div>
+
+        <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => setSubTab('ocr')}
+            className={`min-h-[40px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${
+              subTab === 'ocr' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            {editingTestId ? 'Edit Test' : 'OCR Uploader'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('manage')}
+            className={`min-h-[40px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap tabular-nums transition-colors cursor-pointer ${
+              subTab === 'manage' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Manage Tests ({adminTests.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('analytics')}
+            className={`min-h-[40px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap tabular-nums transition-colors cursor-pointer ${
+              subTab === 'analytics' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Student Analytics ({allAttempts.length})
+          </button>
+        </div>
+      </div>
+
+      {/* Feedback Banners */}
+      {ocrError && (
+        <div className="p-4 rounded-xl bg-red-50 border border-red-200 flex items-start gap-3 text-sm text-red-800">
+          <AlertCircle className="w-5 h-5 shrink-0 mt-0.5 text-red-600" />
+          <div className="flex-1">{ocrError}</div>
+          <button type="button" onClick={() => setOcrError(null)} className="text-red-500 hover:text-red-800 cursor-pointer">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {statusNotice && (
+        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 flex items-start gap-3 text-sm text-emerald-900">
+          <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5 text-emerald-600" />
+          <div className="flex-1">{statusNotice}</div>
+          <button type="button" onClick={() => setStatusNotice(null)} className="text-emerald-600 hover:text-emerald-900 cursor-pointer">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* SUB-TAB 1: OCR UPLOAD & QUIZ EDITOR */}
+      {subTab === 'ocr' && (
+        <div className="space-y-6">
+          {/* Upload Panel */}
+          <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-7 space-y-6">
+            <div className="flex items-center justify-between gap-4 flex-wrap">
+              <div>
+                <h2 className="font-display text-lg font-semibold text-slate-900">
+                  01. Upload Question Paper & Answer Key Images
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Upload photos or screenshots of printed/handwritten MCQ pages. OCR converts them into structured digital questions.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleAddBlankQuestion}
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Add Question Manually</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              {/* Question Paper Dropzone */}
+              <div className="border border-dashed border-slate-300 rounded-2xl p-5 bg-slate-50/70 flex flex-col justify-between">
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-3">
+                    <span className="text-sm font-semibold text-slate-900">
+                      Question Paper Pages (Required for OCR)
+                    </span>
+                    <span className="text-xs font-mono text-slate-500 tabular-nums">
+                      {paperImages.length}/10
+                    </span>
+                  </div>
+
+                  {paperImages.length > 0 && (
+                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5 mb-4">
+                      {paperImages.map((img, idx) => (
+                        <div key={img.id} className="relative group rounded-xl overflow-hidden border border-slate-200 bg-white aspect-[3/4]">
+                          <img
+                            src={img.previewUrl}
+                            alt={`Question page ${idx + 1}`}
+                            className="w-full h-full object-cover"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setPaperImages((prev) => prev.filter((p) => p.id !== img.id))}
+                            aria-label={`Remove page ${idx + 1}`}
+                            className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-slate-900/80 text-white flex items-center justify-center cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                          <span className="absolute bottom-1 left-1.5 px-1.5 py-0.5 rounded bg-slate-900/75 text-[10px] font-mono text-white">
+                            P{idx + 1}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <input
+                    ref={paperInputRef}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    onChange={(e) => {
+                      void handlePaperFilesSelected(e.target.files);
+                      e.target.value = '';
+                    }}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => paperInputRef.current?.click()}
+                    className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-medium text-slate-800 transition-colors cursor-pointer"
+                  >
+                    <ImagePlus className="w-4 h-4 text-blue-600" />
+                    <span>Select or Capture Question Paper Image(s)</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Answer Key Image Dropzone */}
+              <div className="border border-dashed border-slate-300 rounded-2xl p-5 bg-slate-50/70 flex flex-col justify-between">
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-3">
+                    <span className="text-sm font-semibold text-slate-900">
+                      Answer Key Image(s) (Optional)
+                    </span>
+                    <span className="text-xs font-mono text-slate-500 tabular-nums">
+                      {answerKeyImages.length}/6
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 mb-3 leading-relaxed">
+                    Upload a photo of your answer key sheet so OCR matches every answer automatically, or select answers directly in the editor below.
+                  </p>
+
+                  {answerKeyImages.length > 0 && (
+                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5 mb-4">
+                      {answerKeyImages.map((img, idx) => (
+                        <div key={img.id} className="relative rounded-xl overflow-hidden border border-slate-200 bg-white aspect-[3/4]">
+                          <img
+                            src={img.previewUrl}
+                            alt={`Answer key ${idx + 1}`}
+                            className="w-full h-full object-cover"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setAnswerKeyImages((prev) => prev.filter((p) => p.id !== img.id))}
+                            aria-label={`Remove answer key ${idx + 1}`}
+                            className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-slate-900/80 text-white flex items-center justify-center cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <input
+                    ref={keyInputRef}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    onChange={(e) => {
+                      void handleKeyFilesSelected(e.target.files);
+                      e.target.value = '';
+                    }}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => keyInputRef.current?.click()}
+                    className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-medium text-slate-800 transition-colors cursor-pointer"
+                  >
+                    <FileCheck2 className="w-4 h-4 text-emerald-600" />
+                    <span>Select Answer Key Image(s)</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 pt-2">
+              <div className="text-xs text-slate-500">
+                Supports printed papers, exam screenshots, and clear handwritten sheets.
+              </div>
+              <button
+                type="button"
+                disabled={ocrLoading || paperImages.length === 0}
+                onClick={handleRunOcr}
+                className="min-h-[48px] inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-semibold transition-colors cursor-pointer"
+              >
+                {ocrLoading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Converting Paper via OCR...</span>
+                  </>
+                ) : (
+                  <>
+                    <UploadCloud className="w-4 h-4" />
+                    <span>Convert Paper to Digital Quiz</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </section>
+
+          {/* Quiz & Answer Key Editor (visible once questions exist) */}
+          {draftQuestions.length > 0 && (
+            <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-7 space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+                <div>
+                  <h2 className="font-display text-lg font-semibold text-slate-900">
+                    02. Review Questions & Verify Answer Key
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                    {draftQuestions.length} Questions ·{' '}
+                    {unassignedAnswerCount === 0
+                      ? 'All answer keys verified'
+                      : `${unassignedAnswerCount} question(s) still need a correct option selected`}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={editorKeyInputRef}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    onChange={(e) => void handleApplyAnswerKeyImage(e.target.files)}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={answerOcrLoading}
+                    onClick={() => editorKeyInputRef.current?.click()}
+                    className="min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-800 cursor-pointer"
+                  >
+                    {answerOcrLoading ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <FileCheck2 className="w-3.5 h-3.5 text-emerald-600" />
+                    )}
+                    <span>{answerOcrLoading ? 'Reading Answer Sheet...' : 'Scan Answer Key Sheet'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Test Metadata Form */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-slate-700 mb-1.5">Test Title</label>
+                  <input
+                    type="text"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder="e.g. Physics Mechanics Mock Test 1"
+                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1.5">Subject</label>
+                  <input
+                    type="text"
+                    value={subject}
+                    onChange={(e) => setSubject(e.target.value)}
+                    placeholder="e.g. Physics"
+                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1.5">Duration (Minutes)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={300}
+                    value={durationMinutes}
+                    onChange={(e) => setDurationMinutes(Number(e.target.value) || 30)}
+                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 font-mono text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-slate-700 mb-1.5">Short Description</label>
+                  <input
+                    type="text"
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    placeholder="Topics covered or instructions for students"
+                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1.5">Marks / Question</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={marksPerQuestion}
+                    onChange={(e) => setMarksPerQuestion(Number(e.target.value) || 1)}
+                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 font-mono text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1.5">Negative Marks</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={50}
+                    step="0.25"
+                    value={negativeMarks}
+                    onChange={(e) => setNegativeMarks(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 font-mono text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              </div>
+
+              {/* Question Cards */}
+              <div className="space-y-4">
+                {draftQuestions.map((q, qIdx) => {
+                  const needsAnswer = q.correctIndex < 0 || q.correctIndex > 3;
+                  return (
+                    <div
+                      key={q.id}
+                      className={`border rounded-2xl p-4 sm:p-5 space-y-4 ${
+                        needsAnswer ? 'border-amber-300 bg-amber-50/30' : 'border-slate-200 bg-white'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-3 flex-wrap">
+                        <div className="flex items-center gap-3 flex-wrap">
+                          <span className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+                            Question #{qIdx + 1}
+                          </span>
+                          <input
+                            type="text"
+                            value={q.topic}
+                            onChange={(e) =>
+                              setDraftQuestions((prev) =>
+                                prev.map((item, idx) => (idx === qIdx ? { ...item, topic: e.target.value } : item)),
+                              )
+                            }
+                            placeholder="Topic"
+                            className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs text-slate-700 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          />
+                          <select
+                            value={q.difficulty}
+                            onChange={(e) =>
+                              setDraftQuestions((prev) =>
+                                prev.map((item, idx) =>
+                                  idx === qIdx ? { ...item, difficulty: e.target.value as DifficultyLevel } : item,
+                                ),
+                              )
+                            }
+                            className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs text-slate-700 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          >
+                            <option value="Easy">Easy</option>
+                            <option value="Medium">Medium</option>
+                            <option value="Hard">Hard</option>
+                          </select>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftQuestions((prev) =>
+                              prev
+                                .filter((_, idx) => idx !== qIdx)
+                                .map((item, idx) => ({ ...item, number: idx + 1 })),
+                            )
+                          }
+                          aria-label={`Delete question ${qIdx + 1}`}
+                          className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs text-red-600 hover:bg-red-50 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Remove</span>
+                        </button>
+                      </div>
+
+                      <textarea
+                        rows={2}
+                        value={q.text}
+                        onChange={(e) =>
+                          setDraftQuestions((prev) =>
+                            prev.map((item, idx) => (idx === qIdx ? { ...item, text: e.target.value } : item)),
+                          )
+                        }
+                        placeholder="Question text..."
+                        className="w-full p-3 rounded-xl border border-slate-200 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      />
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {q.options.map((opt, oIdx) => {
+                          const isCorrect = q.correctIndex === oIdx;
+                          return (
+                            <div key={oIdx} className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDraftQuestions((prev) =>
+                                    prev.map((item, idx) =>
+                                      idx === qIdx ? { ...item, correctIndex: oIdx } : item,
+                                    ),
+                                  )
+                                }
+                                title={`Mark ${OPTION_LETTERS[oIdx]} as correct answer`}
+                                className={`min-h-[44px] min-w-[44px] rounded-xl border font-mono text-xs font-bold transition-colors shrink-0 cursor-pointer ${
+                                  isCorrect
+                                    ? 'bg-emerald-600 border-emerald-600 text-white'
+                                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                                }`}
+                              >
+                                {OPTION_LETTERS[oIdx]}
+                              </button>
+                              <input
+                                type="text"
+                                value={opt}
+                                onChange={(e) =>
+                                  setDraftQuestions((prev) =>
+                                    prev.map((item, idx) => {
+                                      if (idx !== qIdx) return item;
+                                      const nextOpts = [...item.options] as [string, string, string, string];
+                                      nextOpts[oIdx] = e.target.value;
+                                      return { ...item, options: nextOpts };
+                                    }),
+                                  )
+                                }
+                                placeholder={`Option ${OPTION_LETTERS[oIdx]}`}
+                                className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                        <div className="text-xs font-medium shrink-0">
+                          {needsAnswer ? (
+                            <span className="text-amber-700">Tap A, B, C, or D to set correct answer</span>
+                          ) : (
+                            <span className="text-emerald-700">
+                              Correct Answer: Option {OPTION_LETTERS[q.correctIndex]}
+                            </span>
+                          )}
+                        </div>
+                        <input
+                          type="text"
+                          value={q.explanation}
+                          onChange={(e) =>
+                            setDraftQuestions((prev) =>
+                              prev.map((item, idx) =>
+                                idx === qIdx ? { ...item, explanation: e.target.value } : item,
+                              ),
+                            )
+                          }
+                          placeholder="Optional solution explanation shown to students after submission..."
+                          className="flex-1 min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-200 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Publish Bar */}
+              <div className="pt-4 border-t border-slate-200 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={handleAddBlankQuestion}
+                  className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-medium text-slate-700 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Add Question</span>
+                </button>
+
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                  <button
+                    type="button"
+                    disabled={savingStatus !== null}
+                    onClick={() => handleSaveTest('draft')}
+                    className="min-h-[44px] px-5 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-medium text-slate-800 cursor-pointer"
+                  >
+                    {savingStatus === 'draft' ? 'Saving Draft...' : 'Save as Draft'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingStatus !== null}
+                    onClick={() => handleSaveTest('published')}
+                    className="min-h-[44px] inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>{savingStatus === 'published' ? 'Publishing...' : 'Publish Mock Test'}</span>
+                  </button>
+                </div>
+              </div>
+            </section>
+          )}
+        </div>
+      )}
+
+      {/* SUB-TAB 2: MANAGE TESTS */}
+      {subTab === 'manage' && (
+        <section className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100">
+          {adminTests.length === 0 ? (
+            <div className="p-10 text-center">
+              <p className="text-sm text-slate-600">No mock tests created yet.</p>
+              <button
+                type="button"
+                onClick={() => setSubTab('ocr')}
+                className="mt-4 min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-medium cursor-pointer"
+              >
+                <UploadCloud className="w-4 h-4" />
+                <span>Upload First Question Paper</span>
+              </button>
+            </div>
+          ) : (
+            adminTests.map((t) => (
+              <div key={t.id} className="p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 text-xs text-slate-500 tabular-nums">
+                    <span className="font-medium text-blue-700">{t.subject}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{t.questionCount} Questions</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{t.durationMinutes} min</span>
+                    <span aria-hidden="true">·</span>
+                    <span className={t.status === 'published' ? 'text-emerald-700 font-medium' : 'text-amber-700 font-medium'}>
+                      {t.status === 'published' ? 'Published' : 'Draft'}
+                    </span>
+                  </div>
+                  <h3 className="font-display text-lg font-semibold text-slate-900">{t.title}</h3>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleLoadTestForEdit(t)}
+                    className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>Edit</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void toggleTestStatus(t, t.status === 'published' ? 'draft' : 'published')
+                    }
+                    className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>{t.status === 'published' ? 'Unpublish' : 'Publish'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedAnalyticsTestId(t.id);
+                      setSubTab('analytics');
+                    }}
+                    className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer"
+                  >
+                    <BarChart3 className="w-3.5 h-3.5" />
+                    <span>Analytics</span>
+                  </button>
+
+                  {confirmDeleteId === t.id ? (
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void deleteMockTest(t.id);
+                          setConfirmDeleteId(null);
+                        }}
+                        className="min-h-[40px] px-3 py-2 rounded-xl bg-red-600 text-white text-xs font-medium cursor-pointer"
+                      >
+                        Confirm Delete
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-600 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(t.id)}
+                      className="min-h-[40px] inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-medium text-red-600 hover:bg-red-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Delete</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))
+          )}
+        </section>
+      )}
+
+      {/* SUB-TAB 3: ADMIN STUDENT PERFORMANCE ANALYTICS */}
+      {subTab === 'analytics' && (
+        <div className="space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <h2 className="font-display text-lg font-semibold text-slate-900">
+              Class & Question Performance
+            </h2>
+            <select
+              value={selectedAnalyticsTestId}
+              onChange={(e) => setSelectedAnalyticsTestId(e.target.value)}
+              aria-label="Filter analytics by test"
+              className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+            >
+              <option value="all">All Mock Tests</option>
+              {adminTests.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.title}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 tabular-nums">
+            <div className="bg-white border border-slate-200 rounded-2xl p-5">
+              <div className="text-xs text-slate-500">Total Submissions</div>
+              <div className="mt-2 font-mono text-2xl font-bold text-slate-900">
+                {analyticsData.filtered.length}
+              </div>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-2xl p-5">
+              <div className="text-xs text-slate-500">Average Score</div>
+              <div className="mt-2 font-mono text-2xl font-bold text-blue-700">
+                {analyticsData.avgPct}%
+              </div>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-2xl p-5">
+              <div className="text-xs text-slate-500">Highest Score</div>
+              <div className="mt-2 font-mono text-2xl font-bold text-emerald-700">
+                {analyticsData.topPct}%
+              </div>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-2xl p-5">
+              <div className="text-xs text-slate-500">Average Duration</div>
+              <div className="mt-2 font-mono text-2xl font-bold text-slate-900">
+                {formatDuration(analyticsData.avgTime)}
+              </div>
+            </div>
+          </div>
+
+          {analyticsData.hardestQuestions.length > 0 && (
+            <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
+              <h3 className="font-display text-base font-semibold text-slate-900">
+                Most Missed Questions
+              </h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {analyticsData.hardestQuestions.map((hq, idx) => (
+                  <div key={idx} className="p-3.5 rounded-xl border border-slate-200 flex items-center justify-between gap-4 tabular-nums">
+                    <div className="min-w-0">
+                      <div className="text-xs text-slate-500 truncate">{hq.testTitle}</div>
+                      <div className="text-sm font-semibold text-slate-900">Question #{hq.qNum}</div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="font-mono text-sm font-bold text-red-700">{hq.missRate}% missed</div>
+                      <div className="text-[11px] text-slate-500">{hq.attempts} responses</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100">
+            {analyticsData.filtered.length === 0 ? (
+              <div className="p-8 text-center text-sm text-slate-500">
+                No student submissions recorded for this selection yet.
+              </div>
+            ) : (
+              analyticsData.filtered.map((att) => {
+                const matchedTest = adminTests.find((t) => t.id === att.testId);
+                return (
+                  <button
+                    key={att.id}
+                    type="button"
+                    onClick={() => onInspectAttempt(att, matchedTest)}
+                    className="w-full text-left p-4 sm:p-5 hover:bg-slate-50 transition-colors flex items-center justify-between gap-4 cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs text-slate-500">
+                        {att.studentName} · {att.studentEmail} · {formatTimestamp(att.createdAt)}
+                      </div>
+                      <div className="font-display text-base font-semibold text-slate-900 truncate mt-0.5">
+                        {att.testTitle}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0 tabular-nums">
+                      <div className="font-mono text-base font-bold text-slate-900">
+                        {att.percentage}%
+                      </div>
+                      <div className="font-mono text-xs text-slate-500">
+                        {att.score}/{att.totalMarks} · {formatDuration(att.timeTakenSeconds)}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

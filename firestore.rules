@@ -1,0 +1,283 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core helper primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'bbx25.pv@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() ||
+        (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isOwner(uid) {
+      return isVerified() && request.auth.uid == uid;
+    }
+
+    // Validation Blueprints (Anti-Update-Gap)
+    function isValidAdmin(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'addedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'addedBy', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.uid == uid &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 256 &&
+        isValidId(data.addedBy) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUser(data, uid) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.uid == uid &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 256 &&
+        (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTest(data, testId) {
+      return data.keys().hasAll([
+          'id', 'title', 'subject', 'description', 'durationMinutes',
+          'marksPerQuestion', 'negativeMarks', 'questionCount', 'totalMarks',
+          'status', 'questions', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'subject', 'description', 'durationMinutes',
+          'marksPerQuestion', 'negativeMarks', 'questionCount', 'totalMarks',
+          'status', 'questions', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == testId &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 160 &&
+        data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 80 &&
+        data.description is string && data.description.size() <= 500 &&
+        data.durationMinutes is number && data.durationMinutes >= 1 && data.durationMinutes <= 300 &&
+        data.marksPerQuestion is number && data.marksPerQuestion >= 1 && data.marksPerQuestion <= 100 &&
+        data.negativeMarks is number && data.negativeMarks >= 0 && data.negativeMarks <= 50 &&
+        data.questionCount is int && data.questionCount >= 1 && data.questionCount <= 150 &&
+        data.totalMarks is number && data.totalMarks >= 1 && data.totalMarks <= 15000 &&
+        data.status in ['draft', 'published'] &&
+        data.questions is list &&
+        data.questions.size() >= 1 &&
+        data.questions.size() <= 150 &&
+        data.questions[0] is map &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAnswerKey(data, testId) {
+      return data.keys().hasAll(['testId', 'answers', 'createdBy', 'updatedAt']) &&
+        data.keys().hasOnly(['testId', 'answers', 'createdBy', 'updatedAt']) &&
+        isValidId(data.testId) &&
+        data.testId == testId &&
+        data.answers is list &&
+        data.answers.size() >= 1 &&
+        data.answers.size() <= 150 &&
+        data.answers[0] is map &&
+        isValidId(data.createdBy) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSubmission(data, submissionId) {
+      return data.keys().hasAll(['userId', 'testId', 'submittedAt']) &&
+        data.keys().hasOnly(['userId', 'testId', 'submittedAt']) &&
+        isValidId(data.userId) &&
+        isValidId(data.testId) &&
+        submissionId == (data.userId + '_' + data.testId) &&
+        data.submittedAt is timestamp;
+    }
+
+    function isValidAttempt(data, attemptId) {
+      return data.keys().hasAll([
+          'id', 'testId', 'testTitle', 'testSubject', 'userId',
+          'studentName', 'studentEmail', 'score', 'totalMarks',
+          'percentage', 'accuracy', 'correctCount', 'wrongCount',
+          'skippedCount', 'totalQuestions', 'timeTakenSeconds',
+          'durationMinutes', 'topicStats', 'difficultyStats',
+          'responses', 'status', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'testId', 'testTitle', 'testSubject', 'userId',
+          'studentName', 'studentEmail', 'score', 'totalMarks',
+          'percentage', 'accuracy', 'correctCount', 'wrongCount',
+          'skippedCount', 'totalQuestions', 'timeTakenSeconds',
+          'durationMinutes', 'topicStats', 'difficultyStats',
+          'responses', 'status', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == attemptId &&
+        isValidId(data.testId) &&
+        data.testTitle is string && data.testTitle.size() >= 2 && data.testTitle.size() <= 160 &&
+        data.testSubject is string && data.testSubject.size() >= 2 && data.testSubject.size() <= 80 &&
+        isValidId(data.userId) &&
+        data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120 &&
+        data.studentEmail is string && data.studentEmail.size() >= 3 && data.studentEmail.size() <= 256 &&
+        data.score is number && data.score >= -7500 && data.score <= 15000 &&
+        data.totalMarks is number && data.totalMarks >= 1 && data.totalMarks <= 15000 &&
+        data.percentage is number && data.percentage >= 0 && data.percentage <= 100 &&
+        data.accuracy is number && data.accuracy >= 0 && data.accuracy <= 100 &&
+        data.correctCount is int && data.correctCount >= 0 && data.correctCount <= 150 &&
+        data.wrongCount is int && data.wrongCount >= 0 && data.wrongCount <= 150 &&
+        data.skippedCount is int && data.skippedCount >= 0 && data.skippedCount <= 150 &&
+        data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 150 &&
+        data.timeTakenSeconds is int && data.timeTakenSeconds >= 0 && data.timeTakenSeconds <= 36000 &&
+        data.durationMinutes is number && data.durationMinutes >= 1 && data.durationMinutes <= 300 &&
+        data.topicStats is list && data.topicStats.size() <= 50 &&
+        (data.topicStats.size() == 0 || data.topicStats[0] is map) &&
+        data.difficultyStats is list && data.difficultyStats.size() <= 10 &&
+        (data.difficultyStats.size() == 0 || data.difficultyStats[0] is map) &&
+        data.responses is list && data.responses.size() >= 1 && data.responses.size() <= 150 &&
+        data.responses[0] is map &&
+        data.status == 'completed' &&
+        data.createdAt is timestamp;
+    }
+
+    // Admins collection
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isAdmin() || isOwner(uid));
+      allow list: if isAdmin();
+      allow create: if isBootstrappedAdmin() &&
+        isValidId(uid) &&
+        isValidAdmin(incoming(), uid) &&
+        incoming().addedBy == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isBootstrappedAdmin() && isValidId(uid);
+    }
+
+    // Users collection (PII isolated to owner or admin)
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isOwner(uid) &&
+        isValidId(uid) &&
+        isValidUser(incoming(), uid) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isOwner(uid) &&
+        isValidId(uid) &&
+        isValidUser(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    // Mock Tests collection (questions without correct answers)
+    match /tests/{testId} {
+      allow get: if isValidId(testId) && (existing().status == 'published' || isAdmin());
+      allow list: if resource.data.status == 'published' || isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(testId) &&
+        isValidTest(incoming(), testId) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(testId) &&
+        isValidTest(incoming(), testId) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'subject', 'description', 'durationMinutes',
+          'marksPerQuestion', 'negativeMarks', 'questionCount',
+          'totalMarks', 'status', 'questions', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(testId);
+
+      // Master Gate subcollection: Answer Keys
+      match /answerKeys/{keyId} {
+        allow get: if isValidId(testId) &&
+          isValidId(keyId) &&
+          keyId == 'key' &&
+          exists(/databases/$(database)/documents/tests/$(testId)) &&
+          (isAdmin() || (
+            isVerified() &&
+            exists(/databases/$(database)/documents/submissions/$(request.auth.uid + '_' + testId))
+          ));
+        allow list: if isAdmin();
+        allow create: if isAdmin() &&
+          isValidId(testId) &&
+          isValidId(keyId) &&
+          keyId == 'key' &&
+          exists(/databases/$(database)/documents/tests/$(testId)) &&
+          isValidAnswerKey(incoming(), testId) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().updatedAt == request.time;
+        allow update: if isAdmin() &&
+          isValidId(testId) &&
+          isValidId(keyId) &&
+          keyId == 'key' &&
+          exists(/databases/$(database)/documents/tests/$(testId)) &&
+          isValidAnswerKey(incoming(), testId) &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['answers', 'updatedAt']);
+        allow delete: if isAdmin() && isValidId(testId) && isValidId(keyId);
+      }
+    }
+
+    // Immutable submission receipts unlocking answer keys for grading
+    match /submissions/{submissionId} {
+      allow get: if isValidId(submissionId) &&
+        (isAdmin() || (isVerified() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isVerified() && resource.data.userId == request.auth.uid);
+      allow create: if isVerified() &&
+        isValidId(submissionId) &&
+        isValidSubmission(incoming(), submissionId) &&
+        incoming().userId == request.auth.uid &&
+        incoming().submittedAt == request.time &&
+        exists(/databases/$(database)/documents/tests/$(incoming().testId)) &&
+        (get(/databases/$(database)/documents/tests/$(incoming().testId)).data.status == 'published' || isAdmin());
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(submissionId);
+    }
+
+    // Graded Student Attempts
+    match /attempts/{attemptId} {
+      allow get: if isValidId(attemptId) &&
+        (isAdmin() || (isVerified() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isVerified() && resource.data.userId == request.auth.uid);
+      allow create: if isVerified() &&
+        isValidId(attemptId) &&
+        isValidAttempt(incoming(), attemptId) &&
+        incoming().userId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/tests/$(incoming().testId)) &&
+        exists(/databases/$(database)/documents/submissions/$(request.auth.uid + '_' + incoming().testId));
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(attemptId);
+    }
+  }
+}
