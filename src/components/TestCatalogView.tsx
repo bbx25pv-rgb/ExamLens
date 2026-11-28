@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowRight, BookOpen, CheckCircle2, Clock, FileText, Search, UploadCloud } from 'lucide-react';
 import type { MockTest, TestAttempt } from '../types/exam';
+import heroStudyImg from '../assets/images/examlens_hero_study_1795837064334.jpg';
 
 interface TestCatalogViewProps {
   tests: MockTest[];
@@ -12,7 +13,7 @@ interface TestCatalogViewProps {
   onGoToAdmin: () => void;
 }
 
-const HERO_IMAGE_URL = '/src/assets/images/examlens_hero_study_1795837064334.jpg';
+const HERO_IMAGE_URL = heroStudyImg;
 
 export const TestCatalogView: React.FC<TestCatalogViewProps> = ({
   tests,

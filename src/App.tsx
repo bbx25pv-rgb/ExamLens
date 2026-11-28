@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
-import { auth, testConnection } from './lib/firebase';
+import { auth, isFirebaseConfigured, testConnection } from './lib/firebase';
 import {
   checkIsAdmin,
   submitAndGradeTest,
@@ -73,6 +73,10 @@ function ExamLensApp() {
   }, []);
 
   useEffect(() => {
+    if (!isFirebaseConfigured) {
+      setAuthReady(true);
+      return;
+    }
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       await syncVerifiedSession(nextUser);
@@ -82,6 +86,10 @@ function ExamLensApp() {
   }, [syncVerifiedSession]);
 
   useEffect(() => {
+    if (!isFirebaseConfigured) {
+      setTestsLoading(false);
+      return;
+    }
     setTestsLoading(true);
     const unsub = subscribePublishedTests(
       (list) => {
@@ -96,7 +104,7 @@ function ExamLensApp() {
   }, []);
 
   useEffect(() => {
-    if (!authReady || !user || !user.emailVerified) return;
+    if (!isFirebaseConfigured || !authReady || !user || !user.emailVerified) return;
     setAttemptsLoading(true);
     const unsub = subscribeMyAttempts(
       user.uid,
@@ -112,7 +120,7 @@ function ExamLensApp() {
   }, [authReady, user]);
 
   useEffect(() => {
-    if (!authReady || !user || !user.emailVerified || !isAdmin) return;
+    if (!isFirebaseConfigured || !authReady || !user || !user.emailVerified || !isAdmin) return;
     const unsubTests = subscribeAllTestsAdmin((list) => setAdminTests(list));
     const unsubAttempts = subscribeAllAttemptsAdmin((list) => setAllAttempts(list));
     return () => {
@@ -227,6 +235,18 @@ function ExamLensApp() {
         authLoading={authLoading}
         hideMobileBottomBar={isInQuiz}
       />
+
+      {!isFirebaseConfigured && (
+        <div className="bg-amber-50 border-b border-amber-200">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 text-xs sm:text-sm text-amber-900">
+            <span className="font-semibold">Firebase setup required:</span> Add{' '}
+            <code className="font-mono text-xs bg-amber-100 px-1 py-0.5 rounded">
+              VITE_FIREBASE_*
+            </code>{' '}
+            variables in your hosting settings (or <code className="font-mono text-xs bg-amber-100 px-1 py-0.5 rounded">.env</code> locally) to enable sign-in, test loading, and analytics saving.
+          </div>
+        </div>
+      )}
 
       {unverifiedSignedInUser && (
         <div className="bg-amber-50 border-b border-amber-200">

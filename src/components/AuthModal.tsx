@@ -9,7 +9,7 @@ import {
   type User,
 } from 'firebase/auth';
 import { AlertCircle, CheckCircle2, Loader2, Lock, Mail, RefreshCw, User as UserIcon, X } from 'lucide-react';
-import { auth, googleProvider } from '../lib/firebase';
+import { auth, googleProvider, isFirebaseConfigured } from '../lib/firebase';
 
 type AuthMode = 'signin' | 'signup' | 'reset';
 
@@ -78,6 +78,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setErrorMsg(null);
     setInfoMsg(null);
 
+    if (!isFirebaseConfigured) {
+      setErrorMsg(
+        'Firebase is not configured for this deployment yet. Add your VITE_FIREBASE_* variables in GitHub Actions Variables/Secrets.',
+      );
+      return;
+    }
+
     const trimmedEmail = email.trim();
     if (!trimmedEmail) {
       setErrorMsg('Please enter your email address.');
@@ -138,6 +145,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const handleGoogleSignIn = async () => {
     setErrorMsg(null);
     setInfoMsg(null);
+    if (!isFirebaseConfigured) {
+      setErrorMsg(
+        'Firebase is not configured for this deployment yet. Add your VITE_FIREBASE_* variables in GitHub Actions Variables/Secrets.',
+      );
+      return;
+    }
     setLoading(true);
     try {
       const cred = await signInWithPopup(auth, googleProvider);

@@ -119,8 +119,10 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
     setOcrError(null);
     setStatusNotice(null);
 
+    const apiBase = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+
     try {
-      const res = await fetch('/api/ocr/extract', {
+      const res = await fetch(`${apiBase}/api/ocr/extract`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -129,6 +131,12 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
           defaultSubject: subject.trim() || undefined,
         }),
       });
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        throw new Error(
+          'OCR backend endpoint (/api/ocr/extract) is not reachable from static hosting. Deploy the Express server and set VITE_API_BASE_URL, or add questions manually below.',
+        );
+      }
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.error || 'OCR extraction failed.');
@@ -191,7 +199,8 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
           .slice(0, 6)
           .map((f) => processImageFile(f)),
       );
-      const res = await fetch('/api/ocr/answer-key', {
+      const apiBase = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+      const res = await fetch(`${apiBase}/api/ocr/answer-key`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -199,6 +208,12 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
           questionNumbers: draftQuestions.map((q) => q.number),
         }),
       });
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        throw new Error(
+          'Answer key OCR backend endpoint (/api/ocr/answer-key) is not reachable from static hosting. Deploy the Express server and set VITE_API_BASE_URL, or assign answer keys manually below.',
+        );
+      }
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.error || 'Answer key OCR failed.');

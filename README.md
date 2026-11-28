@@ -16,22 +16,20 @@ ExamLens is a mobile-first mock test platform that digitizes uploaded question p
 - **Backend**: Express (`server.ts`) + `@google/genai` server-side OCR endpoints
 - **Database & Auth**: Firebase Firestore & Firebase Authentication
 
-## Local Development
+## Local Setup
 
 1. **Install dependencies** (requires Node.js `>= 22.18.0`):
    ```bash
    npm install
    ```
 
-2. **Configure environment variables**:
-   Copy `.env.example` to `.env` and add your Gemini API key:
+2. **Configure environment variables & Firebase**:
    ```bash
    cp .env.example .env
    ```
-   ```env
-   GEMINI_API_KEY="your_gemini_api_key"
-   APP_URL="http://localhost:3000"
-   ```
+   Fill in `GEMINI_API_KEY` and either:
+   - Set all `VITE_FIREBASE_*` values in `.env`, **or**
+   - Copy `firebase-applet-config.example.json` to `firebase-applet-config.json` with your Firebase project's web config (both `.env` and `firebase-applet-config.json` are gitignored).
 
 3. **Start the development server**:
    ```bash
@@ -46,26 +44,48 @@ npm run build
 NODE_ENV=production npm start
 ```
 
-## Pushing to GitHub
+## Removing `firebase-applet-config.json` from an Existing GitHub Repo
+
+If `firebase-applet-config.json` was previously committed to a public GitHub repository, untrack it while keeping your local copy:
 
 ```bash
-git init
-git add .
-git commit -m "Initial commit: ExamLens OCR mock test platform"
-git branch -M main
-git remote add origin https://github.com/<your-username>/<your-repo>.git
-git push -u origin main
+git rm --cached firebase-applet-config.json
+git add .gitignore .env.example firebase-applet-config.example.json src/lib/firebase.ts render.yaml README.md
+git commit -m "chore: load Firebase config from env vars and untrack local config"
+git push
 ```
+
+Then in Google Cloud Console (**APIs & Services > Credentials**):
+- Restrict or rotate the flagged Firebase Web API key, limit it to your website HTTP referrers, and restrict API access to Firebase client APIs only (never Gemini API).
+- Dismiss the resolved alert in GitHub **Security > Secret scanning**.
 
 ## Hosting & Deployment
 
-Because ExamLens includes server-side OCR API routes (`/api/ocr/extract` and `/api/ocr/answer-key`) that keep `GEMINI_API_KEY` private on the server, deploy it to a Node.js or container host connected to your GitHub repository rather than static-only GitHub Pages:
+### Option A: GitHub Pages (Frontend Static Hosting)
 
-- **Render**: Connect your GitHub repo using the included `render.yaml` and set `GEMINI_API_KEY` in Environment Variables.
-- **Railway / Fly.io / Google Cloud Run**: Connect your GitHub repo using the included `Dockerfile` and set `GEMINI_API_KEY`.
+The repository includes `.github/workflows/deploy-pages.yml` to build and publish `dist/` automatically:
 
-### Firebase Setup Checklist for Hosted Domains
+1. In your GitHub repository, open **Settings > Pages** and set **Build and deployment > Source** to **GitHub Actions** (do **not** select "Deploy from a branch", which serves raw `.tsx` source files and shows a blank page).
+2. In **Settings > Secrets and variables > Actions** (under **Variables** or **Secrets**), add:
+   - `VITE_FIREBASE_API_KEY`
+   - `VITE_FIREBASE_AUTH_DOMAIN`
+   - `VITE_FIREBASE_PROJECT_ID`
+   - `VITE_FIREBASE_STORAGE_BUCKET`
+   - `VITE_FIREBASE_MESSAGING_SENDER_ID`
+   - `VITE_FIREBASE_APP_ID`
+   - `VITE_FIREBASE_FIRESTORE_DATABASE_ID`
+   - Optional: `VITE_ADMIN_EMAIL` and `VITE_API_BASE_URL` (URL of your deployed Express OCR backend, e.g. on Render or Cloud Run).
+3. In **Firebase Console > Authentication > Settings > Authorized domains**, add `<your-username>.github.io`.
 
-1. **Authorized Domains**: In the [Firebase Console](https://console.firebase.google.com/), go to **Authentication > Settings > Authorized domains** and add your deployed domain (e.g. `examlens.onrender.com`).
-2. **Email/Password Auth**: In **Authentication > Sign-in method**, ensure **Email/Password** and **Google** are enabled.
-3. **Security Rules**: Deploy `firestore.rules` to your Firebase project (`firebase deploy --only firestore:rules`) and review rules before sharing broadly.
+### Option B: Full-Stack Hosting (Frontend + Gemini OCR Backend)
+
+Because ExamLens runs server-side OCR routes (`/api/ocr/extract` and `/api/ocr/answer-key`) to keep `GEMINI_API_KEY` private, deploy the full stack to a Node.js or container host connected to your GitHub repository:
+
+- **Render**: Connect your GitHub repo using `render.yaml` and set `GEMINI_API_KEY` + `VITE_FIREBASE_*` in Environment Variables.
+- **Railway / Fly.io / Google Cloud Run**: Deploy with `Dockerfile` and set `GEMINI_API_KEY` + `VITE_FIREBASE_*` build/runtime environment variables.
+
+### Firebase Setup Checklist for Public Hosting
+
+1. **Authorized Domains**: In the [Firebase Console](https://console.firebase.google.com/), go to **Authentication > Settings > Authorized domains** and add your live domain (e.g. `<your-username>.github.io` or `examlens.onrender.com`).
+2. **Auth Providers**: In **Authentication > Sign-in method**, enable **Google** and **Email/Password**.
+3. **Security Rules**: Deploy `firestore.rules` to your Firebase project (`firebase deploy --only firestore:rules`) and review rules for your admin email before sharing broadly.
