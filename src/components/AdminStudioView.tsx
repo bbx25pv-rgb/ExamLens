@@ -55,6 +55,11 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
   const [answerOcrLoading, setAnswerOcrLoading] = useState(false);
   const [ocrError, setOcrError] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [backendUrlInput, setBackendUrlInput] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    return window.localStorage.getItem('examlens_api_base_url') || '';
+  });
+  const [showBackendConfig, setShowBackendConfig] = useState(false);
 
   // Quiz Editor states
   const [editingTestId, setEditingTestId] = useState<string | undefined>(undefined);
@@ -119,7 +124,11 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
     setOcrError(null);
     setStatusNotice(null);
 
-    const apiBase = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+    const savedBase =
+      typeof window !== 'undefined'
+        ? window.localStorage.getItem('examlens_api_base_url') || ''
+        : '';
+    const apiBase = (savedBase || import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/$/, '');
 
     try {
       const res = await fetch(`${apiBase}/api/ocr/extract`, {
@@ -133,8 +142,9 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
       });
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
+        setShowBackendConfig(true);
         throw new Error(
-          'OCR backend endpoint (/api/ocr/extract) is not reachable from static hosting. Deploy the Express server and set VITE_API_BASE_URL, or add questions manually below.',
+          'OCR backend endpoint (/api/ocr/extract) is not reachable from static hosting. Set your deployed OCR server URL below or add questions manually.',
         );
       }
       const data = await res.json();
@@ -199,7 +209,11 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
           .slice(0, 6)
           .map((f) => processImageFile(f)),
       );
-      const apiBase = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+      const savedBase =
+        typeof window !== 'undefined'
+          ? window.localStorage.getItem('examlens_api_base_url') || ''
+          : '';
+      const apiBase = (savedBase || import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/$/, '');
       const res = await fetch(`${apiBase}/api/ocr/answer-key`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -210,8 +224,9 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
       });
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
+        setShowBackendConfig(true);
         throw new Error(
-          'Answer key OCR backend endpoint (/api/ocr/answer-key) is not reachable from static hosting. Deploy the Express server and set VITE_API_BASE_URL, or assign answer keys manually below.',
+          'Answer key OCR backend endpoint (/api/ocr/answer-key) is not reachable from static hosting. Set your deployed OCR server URL below or assign answer keys manually.',
         );
       }
       const data = await res.json();
@@ -501,12 +516,47 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
 
       {/* Feedback Banners */}
       {ocrError && (
-        <div className="p-4 rounded-xl bg-red-50 border border-red-200 flex items-start gap-3 text-sm text-red-800">
-          <AlertCircle className="w-5 h-5 shrink-0 mt-0.5 text-red-600" />
-          <div className="flex-1">{ocrError}</div>
-          <button type="button" onClick={() => setOcrError(null)} className="text-red-500 hover:text-red-800 cursor-pointer">
-            <X className="w-4 h-4" />
-          </button>
+        <div className="p-4 rounded-xl bg-red-50 border border-red-200 space-y-3 text-sm text-red-800">
+          <div className="flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 shrink-0 mt-0.5 text-red-600" />
+            <div className="flex-1">{ocrError}</div>
+            <button type="button" onClick={() => setOcrError(null)} className="text-red-500 hover:text-red-800 cursor-pointer">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          {showBackendConfig && (
+            <div className="pl-8 flex flex-wrap items-center gap-2">
+              <input
+                type="url"
+                value={backendUrlInput}
+                onChange={(e) => setBackendUrlInput(e.target.value)}
+                placeholder="https://your-examlens-server.onrender.com"
+                className="flex-1 min-w-[220px] min-h-[40px] px-3 py-1.5 bg-white border border-red-200 rounded-lg text-xs font-mono text-slate-900"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const cleaned = backendUrlInput.trim().replace(/\/$/, '');
+                  if (typeof window !== 'undefined') {
+                    if (cleaned) {
+                      window.localStorage.setItem('examlens_api_base_url', cleaned);
+                    } else {
+                      window.localStorage.removeItem('examlens_api_base_url');
+                    }
+                  }
+                  setOcrError(null);
+                  setStatusNotice(
+                    cleaned
+                      ? `OCR backend URL saved (${cleaned}). Try running OCR again.`
+                      : 'Cleared custom OCR backend URL.',
+                  );
+                }}
+                className="min-h-[40px] px-3.5 py-1.5 rounded-lg bg-red-800 hover:bg-red-900 text-white text-xs font-semibold cursor-pointer"
+              >
+                Save OCR Server URL
+              </button>
+            </div>
+          )}
         </div>
       )}
 

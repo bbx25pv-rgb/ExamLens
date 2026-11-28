@@ -2,7 +2,7 @@ import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 
-interface FirebaseAppletConfig {
+export interface FirebaseAppletConfig {
   projectId: string;
   appId: string;
   apiKey: string;
@@ -12,39 +12,124 @@ interface FirebaseAppletConfig {
   messagingSenderId?: string;
 }
 
+const RUNTIME_CONFIG_STORAGE_KEY = 'examlens_firebase_config';
+
+// Non-secret project defaults so setting just VITE_FIREBASE_API_KEY (or pasting the API key)
+// auto-connects to this ExamLens Firebase project & Firestore database.
+const DEFAULT_PROJECT_METADATA: Omit<FirebaseAppletConfig, 'apiKey'> = {
+  projectId: 'gen-lang-client-0506951691',
+  authDomain: 'gen-lang-client-0506951691.firebaseapp.com',
+  firestoreDatabaseId: 'ai-studio-fa8f2377-5751-44af-877d-254806b76f60',
+  storageBucket: 'gen-lang-client-0506951691.firebasestorage.app',
+  messagingSenderId: '1057588526992',
+  appId: '1:1057588526992:web:848e693d3aa0d10cf0fd15',
+};
+
+function cleanString(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value.trim().replace(/^["']|["']$/g, '').trim();
+}
+
+function readRuntimeConfig(): Partial<FirebaseAppletConfig> | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(RUNTIME_CONFIG_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<FirebaseAppletConfig>;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveRuntimeFirebaseConfig(input: Partial<FirebaseAppletConfig> & { apiKey: string }): void {
+  if (typeof window === 'undefined') return;
+  const payload: FirebaseAppletConfig = {
+    apiKey: cleanString(input.apiKey),
+    projectId: cleanString(input.projectId) || DEFAULT_PROJECT_METADATA.projectId,
+    authDomain: cleanString(input.authDomain) || DEFAULT_PROJECT_METADATA.authDomain,
+    firestoreDatabaseId:
+      cleanString(input.firestoreDatabaseId) || DEFAULT_PROJECT_METADATA.firestoreDatabaseId,
+    storageBucket: cleanString(input.storageBucket) || DEFAULT_PROJECT_METADATA.storageBucket,
+    messagingSenderId:
+      cleanString(input.messagingSenderId) || DEFAULT_PROJECT_METADATA.messagingSenderId,
+    appId: cleanString(input.appId) || DEFAULT_PROJECT_METADATA.appId,
+  };
+  window.localStorage.setItem(RUNTIME_CONFIG_STORAGE_KEY, JSON.stringify(payload));
+}
+
+export function clearRuntimeFirebaseConfig(): void {
+  if (typeof window === 'undefined') return;
+  window.localStorage.removeItem(RUNTIME_CONFIG_STORAGE_KEY);
+}
+
+export function hasRuntimeFirebaseConfig(): boolean {
+  const cfg = readRuntimeConfig();
+  return Boolean(cleanString(cfg?.apiKey));
+}
+
 const localConfigModules = import.meta.glob('../../firebase-applet-config.json', {
   eager: true,
 }) as Record<string, { default?: FirebaseAppletConfig }>;
 
 const fileConfig = Object.values(localConfigModules)[0]?.default;
+const runtimeConfig = readRuntimeConfig();
+
+const resolvedApiKey =
+  cleanString(import.meta.env.VITE_FIREBASE_API_KEY) ||
+  cleanString(fileConfig?.apiKey) ||
+  cleanString(runtimeConfig?.apiKey);
+
+const resolvedProjectId =
+  cleanString(import.meta.env.VITE_FIREBASE_PROJECT_ID) ||
+  cleanString(fileConfig?.projectId) ||
+  cleanString(runtimeConfig?.projectId) ||
+  DEFAULT_PROJECT_METADATA.projectId;
 
 const firebaseConfig: FirebaseAppletConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || fileConfig?.apiKey || 'placeholder-api-key',
+  apiKey: resolvedApiKey || 'placeholder-api-key',
   authDomain:
-    import.meta.env.VITE_FIREBASE_AUTH_DOMAIN ||
-    fileConfig?.authDomain ||
-    'placeholder.firebaseapp.com',
-  projectId:
-    import.meta.env.VITE_FIREBASE_PROJECT_ID || fileConfig?.projectId || 'placeholder-project',
+    cleanString(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN) ||
+    cleanString(fileConfig?.authDomain) ||
+    cleanString(runtimeConfig?.authDomain) ||
+    (resolvedProjectId === DEFAULT_PROJECT_METADATA.projectId
+      ? DEFAULT_PROJECT_METADATA.authDomain
+      : `${resolvedProjectId}.firebaseapp.com`),
+  projectId: resolvedProjectId,
   storageBucket:
-    import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || fileConfig?.storageBucket || '',
+    cleanString(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET) ||
+    cleanString(fileConfig?.storageBucket) ||
+    cleanString(runtimeConfig?.storageBucket) ||
+    (resolvedProjectId === DEFAULT_PROJECT_METADATA.projectId
+      ? DEFAULT_PROJECT_METADATA.storageBucket
+      : ''),
   messagingSenderId:
-    import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || fileConfig?.messagingSenderId || '',
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || fileConfig?.appId || '1:000000:web:placeholder',
+    cleanString(import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID) ||
+    cleanString(fileConfig?.messagingSenderId) ||
+    cleanString(runtimeConfig?.messagingSenderId) ||
+    (resolvedProjectId === DEFAULT_PROJECT_METADATA.projectId
+      ? DEFAULT_PROJECT_METADATA.messagingSenderId
+      : ''),
+  appId:
+    cleanString(import.meta.env.VITE_FIREBASE_APP_ID) ||
+    cleanString(fileConfig?.appId) ||
+    cleanString(runtimeConfig?.appId) ||
+    DEFAULT_PROJECT_METADATA.appId,
   firestoreDatabaseId:
-    import.meta.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID ||
-    fileConfig?.firestoreDatabaseId ||
+    cleanString(import.meta.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID) ||
+    cleanString(fileConfig?.firestoreDatabaseId) ||
+    cleanString(runtimeConfig?.firestoreDatabaseId) ||
+    DEFAULT_PROJECT_METADATA.firestoreDatabaseId ||
     '(default)',
 };
 
 export const isFirebaseConfigured = Boolean(
-  (import.meta.env.VITE_FIREBASE_API_KEY || fileConfig?.apiKey) &&
-    (import.meta.env.VITE_FIREBASE_PROJECT_ID || fileConfig?.projectId),
+  resolvedApiKey && resolvedApiKey !== 'placeholder-api-key' && resolvedProjectId,
 );
 
 if (!isFirebaseConfigured && typeof window !== 'undefined') {
   console.warn(
-    'Firebase configuration is missing. Provide VITE_FIREBASE_* environment variables or firebase-applet-config.json.',
+    'Firebase API key is missing. Set VITE_FIREBASE_API_KEY in your build environment, provide firebase-applet-config.json, or click "Connect Firebase" in the app.',
   );
 }
 
@@ -54,16 +139,37 @@ export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 
 export const BOOTSTRAPPED_ADMIN_EMAIL =
-  import.meta.env.VITE_ADMIN_EMAIL || 'bbx25.pv@gmail.com';
+  cleanString(import.meta.env.VITE_ADMIN_EMAIL) || 'bbx25.pv@gmail.com';
 
-export async function testConnection(): Promise<void> {
-  if (!isFirebaseConfigured) return;
+export async function testConnection(): Promise<{ ok: boolean; error?: string }> {
+  if (!isFirebaseConfigured) {
+    return { ok: false, error: 'Firebase API key is not configured.' };
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
+    return { ok: true };
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code: unknown }).code)
+        : '';
+    const message = error instanceof Error ? error.message : String(error);
+
+    // permission-denied on /test/connection confirms live round-trip to Firestore
+    if (code === 'permission-denied' || message.includes('Missing or insufficient permissions')) {
+      return { ok: true };
     }
+
+    if (
+      message.includes('the client is offline') ||
+      code === 'unavailable' ||
+      code === 'failed-precondition' ||
+      message.toLowerCase().includes('api key')
+    ) {
+      console.error('Firebase connectivity check failed:', message);
+      return { ok: false, error: message };
+    }
+    return { ok: true };
   }
 }
 

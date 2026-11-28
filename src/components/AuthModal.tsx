@@ -20,6 +20,7 @@ interface AuthModalProps {
   onClose: () => void;
   onSuccess: (user: User) => void;
   onVerificationReloaded?: (user: User) => void;
+  onOpenFirebaseConnect?: () => void;
 }
 
 function mapFirebaseAuthError(error: unknown): string {
@@ -43,6 +44,17 @@ function mapFirebaseAuthError(error: unknown): string {
       return 'Incorrect email or password. Please check your credentials and try again.';
     case 'auth/too-many-requests':
       return 'Too many attempts. Please wait a moment and try again.';
+    case 'auth/unauthorized-domain': {
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+      return `Domain "${host}" is not authorized in Firebase Auth. Add "${host}" in Firebase Console → Authentication → Settings → Authorized domains.`;
+    }
+    case 'auth/invalid-api-key':
+    case 'auth/api-key-not-valid':
+      return 'The Firebase API key is invalid or blocked by referrer restrictions. Check your VITE_FIREBASE_API_KEY or Google Cloud Console restrictions.';
+    case 'auth/popup-blocked':
+      return 'Sign-in popup was blocked by your browser. Allow popups for this site or sign in with Email & Password above.';
+    case 'auth/network-request-failed':
+      return 'Network error while contacting Firebase Authentication. Check your internet connection or disable strict tracking blockers.';
     case 'auth/popup-closed-by-user':
       return '';
     default:
@@ -57,6 +69,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onClose,
   onSuccess,
   onVerificationReloaded,
+  onOpenFirebaseConnect,
 }) => {
   const [mode, setMode] = useState<AuthMode>(initialMode);
   const [fullName, setFullName] = useState('');
@@ -240,6 +253,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        {!isFirebaseConfigured && (
+          <div className="mb-4 p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-3 text-xs text-amber-900">
+            <span>Firebase is not connected on this domain yet.</span>
+            {onOpenFirebaseConnect && (
+              <button
+                type="button"
+                onClick={onOpenFirebaseConnect}
+                className="px-3 py-1.5 rounded-lg bg-amber-900 text-white font-semibold shrink-0 cursor-pointer"
+              >
+                Connect
+              </button>
+            )}
+          </div>
+        )}
 
         {errorMsg && (
           <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 flex items-start gap-2.5 text-xs text-red-800 leading-relaxed">

@@ -24,6 +24,7 @@ import { ResultAnalyticsView } from './components/ResultAnalyticsView';
 import { StudentDashboardView } from './components/StudentDashboardView';
 import { AdminStudioView } from './components/AdminStudioView';
 import { AuthModal } from './components/AuthModal';
+import { FirebaseConnectModal } from './components/FirebaseConnectModal';
 
 function ExamLensApp() {
   const [user, setUser] = useState<User | null>(null);
@@ -32,6 +33,8 @@ function ExamLensApp() {
   const [isAdmin, setIsAdmin] = useState(false);
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [connectModalOpen, setConnectModalOpen] = useState(false);
+  const [connectionError, setConnectionError] = useState<string | null>(null);
   const authResolverRef = useRef<((user: User | null) => void) | null>(null);
 
   const [activeTab, setActiveTab] = useState<AppTab>('tests');
@@ -51,18 +54,29 @@ function ExamLensApp() {
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   useEffect(() => {
-    void testConnection();
+    if (!isFirebaseConfigured) return;
+    void testConnection().then((res) => {
+      if (!res.ok && res.error) {
+        setConnectionError(res.error);
+      } else {
+        setConnectionError(null);
+      }
+    });
   }, []);
 
   const syncVerifiedSession = useCallback(async (nextUser: User | null) => {
     if (nextUser && nextUser.emailVerified) {
       try {
-        await syncUserProfile(nextUser);
         const adminFlag = await checkIsAdmin(nextUser);
         setIsAdmin(adminFlag);
       } catch (err) {
-        console.error('Failed to sync profile:', err);
+        console.error('Failed to check admin role:', err);
         setIsAdmin(false);
+      }
+      try {
+        await syncUserProfile(nextUser);
+      } catch (err) {
+        console.error('Failed to sync profile:', err);
       }
     } else {
       setIsAdmin(false);
@@ -95,9 +109,11 @@ function ExamLensApp() {
       (list) => {
         setPublishedTests(list);
         setTestsLoading(false);
+        setConnectionError(null);
       },
-      () => {
+      (err) => {
         setTestsLoading(false);
+        setConnectionError(err.message || 'Unable to connect to Firestore.');
       },
     );
     return () => unsub();
@@ -238,12 +254,38 @@ function ExamLensApp() {
 
       {!isFirebaseConfigured && (
         <div className="bg-amber-50 border-b border-amber-200">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 text-xs sm:text-sm text-amber-900">
-            <span className="font-semibold">Firebase setup required:</span> Add{' '}
-            <code className="font-mono text-xs bg-amber-100 px-1 py-0.5 rounded">
-              VITE_FIREBASE_*
-            </code>{' '}
-            variables in your hosting settings (or <code className="font-mono text-xs bg-amber-100 px-1 py-0.5 rounded">.env</code> locally) to enable sign-in, test loading, and analytics saving.
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm text-amber-900">
+            <span>
+              <span className="font-semibold">Firebase setup required:</span> Set{' '}
+              <code className="font-mono text-xs bg-amber-100 px-1 py-0.5 rounded">
+                VITE_FIREBASE_API_KEY
+              </code>{' '}
+              in your GitHub Actions Variables/Secrets, or connect directly right now.
+            </span>
+            <button
+              type="button"
+              onClick={() => setConnectModalOpen(true)}
+              className="px-3.5 py-1.5 rounded-lg bg-amber-900 hover:bg-amber-950 text-white text-xs font-semibold cursor-pointer"
+            >
+              Connect Firebase
+            </button>
+          </div>
+        </div>
+      )}
+
+      {isFirebaseConfigured && connectionError && (
+        <div className="bg-red-50 border-b border-red-200">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm text-red-900">
+            <span className="truncate max-w-3xl">
+              <span className="font-semibold">Firebase connection error:</span> {connectionError}
+            </span>
+            <button
+              type="button"
+              onClick={() => setConnectModalOpen(true)}
+              className="px-3 py-1.5 rounded-lg bg-red-800 hover:bg-red-900 text-white text-xs font-semibold cursor-pointer"
+            >
+              Update Firebase Key
+            </button>
           </div>
         </div>
       )}
@@ -322,6 +364,15 @@ function ExamLensApp() {
         onClose={handleAuthModalClose}
         onSuccess={handleAuthSuccess}
         onVerificationReloaded={handleVerificationReloaded}
+        onOpenFirebaseConnect={() => {
+          handleAuthModalClose();
+          setConnectModalOpen(true);
+        }}
+      />
+
+      <FirebaseConnectModal
+        isOpen={connectModalOpen}
+        onClose={() => setConnectModalOpen(false)}
       />
     </div>
   );

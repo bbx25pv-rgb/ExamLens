@@ -49,8 +49,9 @@ export async function syncUserProfile(user: User): Promise<void> {
   const ref = doc(db, 'users', user.uid);
   try {
     const snap = await getDoc(ref);
-    const displayName = (user.displayName || user.email?.split('@')[0] || 'Student').slice(0, 120);
-    const email = (user.email || '').slice(0, 256);
+    const displayName = (user.displayName || user.email?.split('@')[0] || 'Student').trim().slice(0, 120) || 'Student';
+    const rawEmail = (user.email || '').trim();
+    const email = (rawEmail.length >= 3 ? rawEmail : `${user.uid}@user.local`).slice(0, 256);
     const photoURL = (user.photoURL || '').slice(0, 500);
 
     if (!snap.exists()) {
@@ -77,7 +78,9 @@ export async function syncUserProfile(user: User): Promise<void> {
 
 export async function checkIsAdmin(user: User | null): Promise<boolean> {
   if (!user) return false;
-  if (user.emailVerified && user.email === BOOTSTRAPPED_ADMIN_EMAIL) {
+  const userEmail = (user.email || '').trim().toLowerCase();
+  const adminEmail = BOOTSTRAPPED_ADMIN_EMAIL.trim().toLowerCase();
+  if (user.emailVerified && userEmail && userEmail === adminEmail) {
     return true;
   }
   const path = `admins/${user.uid}`;
