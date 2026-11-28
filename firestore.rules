@@ -70,7 +70,7 @@ service cloud.firestore {
           'status', 'questions', 'createdBy', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'title', 'subject', 'description', 'durationMinutes',
+          'id', 'title', 'subject', 'chapter', 'description', 'durationMinutes',
           'marksPerQuestion', 'negativeMarks', 'passingScorePercent',
           'shuffleQuestions', 'shuffleOptions', 'questionCount', 'totalMarks',
           'status', 'questions', 'createdBy', 'createdAt', 'updatedAt'
@@ -79,6 +79,7 @@ service cloud.firestore {
         data.id == testId &&
         data.title is string && data.title.size() >= 2 && data.title.size() <= 160 &&
         data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 80 &&
+        (!('chapter' in data) || (data.chapter is string && data.chapter.size() <= 80)) &&
         data.description is string && data.description.size() <= 500 &&
         data.durationMinutes is number && data.durationMinutes >= 1 && data.durationMinutes <= 300 &&
         data.marksPerQuestion is number && data.marksPerQuestion >= 1 && data.marksPerQuestion <= 100 &&
@@ -214,7 +215,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'title', 'subject', 'description', 'durationMinutes',
+          'title', 'subject', 'chapter', 'description', 'durationMinutes',
           'marksPerQuestion', 'negativeMarks', 'passingScorePercent',
           'shuffleQuestions', 'shuffleOptions', 'questionCount',
           'totalMarks', 'status', 'questions', 'updatedAt'

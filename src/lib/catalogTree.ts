@@ -16,6 +16,11 @@ export function getTestSubject(test: MockTest): string {
 }
 
 export function getTestChapter(test: MockTest): string {
+  const explicitChapter = (test.chapter || '').trim();
+  if (explicitChapter) {
+    return explicitChapter;
+  }
+
   const subjLower = getTestSubject(test).toLowerCase();
 
   // 1. Check if test title itself encodes "Subject > Chapter > Test" or "Chapter: Test"
@@ -65,6 +70,32 @@ export function getTestChapter(test: MockTest): string {
   const fallbackTopic = (test.questions?.[0]?.topic || '').trim();
   if (fallbackTopic) return fallbackTopic;
   return 'General';
+}
+
+export function getExistingSubjects(tests: MockTest[]): string[] {
+  const seen = new Map<string, string>();
+  for (const t of tests) {
+    const subj = getTestSubject(t);
+    const key = subj.toLowerCase();
+    if (!seen.has(key)) seen.set(key, subj);
+  }
+  return Array.from(seen.values()).sort((a, b) =>
+    a.localeCompare(b, undefined, { sensitivity: 'base' }),
+  );
+}
+
+export function getExistingChaptersForSubject(tests: MockTest[], subject?: string): string[] {
+  const subjFilter = (subject || '').trim().toLowerCase();
+  const seen = new Map<string, string>();
+  for (const t of tests) {
+    if (subjFilter && getTestSubject(t).toLowerCase() !== subjFilter) continue;
+    const chap = getTestChapter(t);
+    const key = chap.toLowerCase();
+    if (!seen.has(key)) seen.set(key, chap);
+  }
+  return Array.from(seen.values()).sort((a, b) =>
+    a.localeCompare(b, undefined, { sensitivity: 'base' }),
+  );
 }
 
 export function buildSubjectTree(tests: MockTest[]): SubjectTreeNode[] {

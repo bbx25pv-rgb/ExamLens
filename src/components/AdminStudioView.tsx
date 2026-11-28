@@ -7,6 +7,7 @@ import {
   Eye,
   FileCheck2,
   FileText,
+  FolderOpen,
   ImagePlus,
   Loader2,
   LogIn,
@@ -21,12 +22,18 @@ import type { User } from 'firebase/auth';
 import type { DifficultyLevel, MockTest, OcrDraftQuestion, TestAttempt } from '../types/exam';
 import { processQuestionFile, type CompressedImage } from '../lib/imageUtils';
 import {
+  assignTestsToChapterAdmin,
   deleteMockTest,
   getTestAnswerKeyAdmin,
   saveMockTestWithKey,
   toggleTestStatus,
   updateTestSettingsAdmin,
 } from '../lib/examService';
+import {
+  getExistingChaptersForSubject,
+  getExistingSubjects,
+  getTestChapter,
+} from '../lib/catalogTree';
 import { formatDuration, formatTimestamp } from '../lib/grading';
 
 interface AdminStudioViewProps {
@@ -69,6 +76,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
   const [editingTestId, setEditingTestId] = useState<string | undefined>(undefined);
   const [title, setTitle] = useState('');
   const [subject, setSubject] = useState('');
+  const [chapter, setChapter] = useState('');
   const [description, setDescription] = useState('');
   const [durationMinutes, setDurationMinutes] = useState(30);
   const [marksPerQuestion, setMarksPerQuestion] = useState(4);
@@ -83,9 +91,14 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
   // Manage & Analytics states
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [selectedAnalyticsTestId, setSelectedAnalyticsTestId] = useState<string>('all');
+  const [selectedTestIdsForChapter, setSelectedTestIdsForChapter] = useState<string[]>([]);
+  const [bulkTargetSubject, setBulkTargetSubject] = useState('');
+  const [bulkTargetChapter, setBulkTargetChapter] = useState('');
+  const [bulkAssigning, setBulkAssigning] = useState(false);
   const [quickSettingsTestId, setQuickSettingsTestId] = useState<string | null>(null);
   const [qsTitle, setQsTitle] = useState('');
   const [qsSubject, setQsSubject] = useState('');
+  const [qsChapter, setQsChapter] = useState('');
   const [qsDescription, setQsDescription] = useState('');
   const [qsDuration, setQsDuration] = useState(30);
   const [qsMarks, setQsMarks] = useState(4);
@@ -109,6 +122,16 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
   const unassignedAnswerCount = useMemo(
     () => draftQuestions.filter((q) => q.correctIndex < 0 || q.correctIndex > 3).length,
     [draftQuestions],
+  );
+
+  const existingSubjects = useMemo(() => getExistingSubjects(adminTests), [adminTests]);
+  const existingChaptersForEditorSubject = useMemo(
+    () => getExistingChaptersForSubject(adminTests, subject),
+    [adminTests, subject],
+  );
+  const existingChaptersForBulk = useMemo(
+    () => getExistingChaptersForSubject(adminTests, bulkTargetSubject || undefined),
+    [adminTests, bulkTargetSubject],
   );
 
   const handlePaperFilesSelected = async (files: FileList | null) => {
@@ -214,8 +237,16 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
 
       const extracted = usedPdf ? rawExtracted.slice(0, PDF_MAX_QUESTIONS) : rawExtracted;
 
+      const resolvedSubject = subject.trim() || data.suggestedSubject || 'General';
+      const firstSpecificTopic = extracted
+        .map((q) => (q.topic || '').trim())
+        .find((t) => t && t.toLowerCase() !== 'general' && t.toLowerCase() !== resolvedSubject.toLowerCase());
+
       setTitle((prev) => prev || data.suggestedTitle || 'Digitized Mock Test');
       setSubject((prev) => prev || data.suggestedSubject || 'General');
+      if (firstSpecificTopic) {
+        setChapter((prev) => prev || firstSpecificTopic);
+      }
       setIsPdfSource(usedPdf);
       setDraftQuestions(extracted);
       setStatusNotice(
@@ -366,6 +397,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
         existingTestId: editingTestId,
         title,
         subject,
+        chapter,
         description,
         durationMinutes,
         marksPerQuestion,
@@ -389,6 +421,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
       setDraftQuestions([]);
       setTitle('');
       setSubject('');
+      setChapter('');
       setDescription('');
       setSubTab('manage');
     } catch (err) {
@@ -414,6 +447,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
     setEditingTestId(test.id);
     setTitle(test.title);
     setSubject(test.subject);
+    setChapter(test.chapter?.trim() || getTestChapter(test));
     setDescription(test.description);
     setDurationMinutes(test.durationMinutes);
     setMarksPerQuestion(test.marksPerQuestion);
@@ -444,6 +478,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
     setQuickSettingsTestId(test.id);
     setQsTitle(test.title);
     setQsSubject(test.subject);
+    setQsChapter(test.chapter?.trim() || getTestChapter(test));
     setQsDescription(test.description);
     setQsDuration(test.durationMinutes);
     setQsMarks(test.marksPerQuestion);
@@ -465,6 +500,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
       await updateTestSettingsAdmin(test, {
         title: qsTitle,
         subject: qsSubject,
+        chapter: qsChapter,
         description: qsDescription,
         durationMinutes: qsDuration,
         marksPerQuestion: qsMarks,
@@ -480,6 +516,51 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
       setOcrError(err instanceof Error ? err.message : 'Failed to update test settings.');
     } finally {
       setQsSaving(false);
+    }
+  };
+
+  const handleToggleTestForChapter = (testId: string) => {
+    setSelectedTestIdsForChapter((prev) =>
+      prev.includes(testId) ? prev.filter((id) => id !== testId) : [...prev, testId],
+    );
+  };
+
+  const handleBulkAssignToChapter = async () => {
+    const targetChap = bulkTargetChapter.trim();
+    if (selectedTestIdsForChapter.length === 0) {
+      setOcrError('Please select at least one test to add to a chapter.');
+      return;
+    }
+    if (!targetChap) {
+      setOcrError('Please enter or pick a chapter name first.');
+      return;
+    }
+    const selectedTests = adminTests.filter((t) => selectedTestIdsForChapter.includes(t.id));
+    if (selectedTests.length === 0) {
+      setSelectedTestIdsForChapter([]);
+      return;
+    }
+
+    setBulkAssigning(true);
+    setOcrError(null);
+    setStatusNotice(null);
+    try {
+      await assignTestsToChapterAdmin(
+        selectedTests,
+        targetChap,
+        bulkTargetSubject.trim() || undefined,
+      );
+      const subjectLabel = bulkTargetSubject.trim()
+        ? `${bulkTargetSubject.trim()} > ${targetChap}`
+        : targetChap;
+      setStatusNotice(
+        `Added ${selectedTests.length} test(s) to chapter "${subjectLabel}". The left navigation tree has been updated.`,
+      );
+      setSelectedTestIdsForChapter([]);
+    } catch (err) {
+      setOcrError(err instanceof Error ? err.message : 'Failed to assign tests to chapter.');
+    } finally {
+      setBulkAssigning(false);
     }
   };
 
@@ -712,7 +793,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                   type="text"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g. Physics Mechanics Mock Test 1"
+                  placeholder="e.g. Pronoun Test 1"
                   className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[var(--el-border-input)] bg-[var(--el-input)] text-base sm:text-sm text-[var(--el-text)] placeholder:text-[var(--el-text-muted)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6] focus:border-transparent"
                 />
               </div>
@@ -720,9 +801,42 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                 <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1.5">Subject</label>
                 <input
                   type="text"
+                  list="el-editor-subjects"
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
-                  placeholder="e.g. Physics"
+                  placeholder="e.g. English"
+                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[var(--el-border-input)] bg-[var(--el-input)] text-base sm:text-sm text-[var(--el-text)] placeholder:text-[var(--el-text-muted)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6] focus:border-transparent"
+                />
+                <datalist id="el-editor-subjects">
+                  {existingSubjects.map((s) => (
+                    <option key={s} value={s} />
+                  ))}
+                </datalist>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1.5">Chapter</label>
+                <input
+                  type="text"
+                  list="el-editor-chapters"
+                  value={chapter}
+                  onChange={(e) => setChapter(e.target.value)}
+                  placeholder="e.g. Pronoun"
+                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[var(--el-border-input)] bg-[var(--el-input)] text-base sm:text-sm text-[var(--el-text)] placeholder:text-[var(--el-text-muted)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6] focus:border-transparent"
+                />
+                <datalist id="el-editor-chapters">
+                  {existingChaptersForEditorSubject.map((c) => (
+                    <option key={c} value={c} />
+                  ))}
+                </datalist>
+              </div>
+
+              <div className="sm:col-span-2 lg:col-span-3">
+                <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1.5">Description / Exam Instructions</label>
+                <input
+                  type="text"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Topics covered or instructions shown to students"
                   className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[var(--el-border-input)] bg-[var(--el-input)] text-base sm:text-sm text-[var(--el-text)] placeholder:text-[var(--el-text-muted)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6] focus:border-transparent"
                 />
               </div>
@@ -737,17 +851,51 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                   className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[var(--el-border-input)] bg-[var(--el-input)] font-mono text-base sm:text-sm text-[var(--el-text)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6] focus:border-transparent"
                 />
               </div>
+            </div>
 
-              <div className="sm:col-span-2 lg:col-span-4">
-                <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1.5">Description / Exam Instructions</label>
-                <input
-                  type="text"
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Topics covered or instructions shown to students"
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[var(--el-border-input)] bg-[var(--el-input)] text-base sm:text-sm text-[var(--el-text)] placeholder:text-[var(--el-text-muted)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6] focus:border-transparent"
-                />
+            {/* Live Chapter Placement & Quick-Pick Existing Chapters */}
+            <div className="p-3.5 rounded-xl bg-[var(--el-card)] border border-[var(--el-border-card)] space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="inline-flex items-center gap-2 text-[var(--el-text-sec)] flex-wrap">
+                  <FolderOpen className="w-4 h-4 text-[var(--el-accent-text)] shrink-0" />
+                  <span>Sidebar Placement:</span>
+                  <span className="font-semibold text-[var(--el-text)]">
+                    {subject.trim() || 'Subject'}
+                  </span>
+                  <span className="text-[var(--el-text-muted)]">&gt;</span>
+                  <span className="font-semibold text-[var(--el-accent-text)]">
+                    {chapter.trim() || 'Auto Chapter'}
+                  </span>
+                  <span className="text-[var(--el-text-muted)]">&gt;</span>
+                  <span className="font-medium text-[var(--el-text)]">
+                    {title.trim() || 'Test Title'}
+                  </span>
+                </div>
               </div>
+              {existingChaptersForEditorSubject.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-medium text-[var(--el-text-muted)] mr-1">
+                    Existing chapters:
+                  </span>
+                  {existingChaptersForEditorSubject.map((chap) => {
+                    const isSelected = chapter.trim().toLowerCase() === chap.toLowerCase();
+                    return (
+                      <button
+                        key={chap}
+                        type="button"
+                        onClick={() => setChapter(chap)}
+                        className={`px-2.5 py-1 rounded-lg text-xs border transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'bg-gradient-to-r from-[#7D70F8] to-[#685AE8] border-transparent text-white font-semibold'
+                            : 'bg-[var(--el-subtle)] border-[var(--el-border-input)] text-[var(--el-text-sec)] hover:text-[var(--el-text)] hover:border-[var(--el-active-border)]'
+                        }`}
+                      >
+                        {chap}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1">
@@ -1328,259 +1476,430 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
 
       {/* SUB-TAB 2: MANAGE TESTS */}
       {subTab === 'manage' && (
-        <section className="bg-[var(--el-panel)] border border-[var(--el-border)] rounded-2xl divide-y divide-[var(--el-border)]">
-          {adminTests.length === 0 ? (
-            <div className="p-10 text-center">
-              <p className="text-sm text-[var(--el-text-sec)]">No mock tests created yet.</p>
-              <button
-                type="button"
-                onClick={() => setSubTab('ocr')}
-                className="mt-4 min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#7D70F8] to-[#685AE8] hover:from-[#8C80FF] hover:to-[#7668F5] text-white text-sm font-semibold transition-all cursor-pointer"
-              >
-                <UploadCloud className="w-4 h-4" />
-                <span>Upload First Question Paper</span>
-              </button>
-            </div>
-          ) : (
-            adminTests.map((t) => (
-              <div key={t.id} className="p-5 space-y-4">
-                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2 text-xs text-[var(--el-text-sec)] tabular-nums flex-wrap">
-                      <span className="font-semibold text-[var(--el-accent-text)]">{t.subject}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{t.questionCount} Questions</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{t.durationMinutes} min</span>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        +{t.marksPerQuestion} / {t.negativeMarks > 0 ? `-${t.negativeMarks}` : '0'} neg
-                      </span>
-                      {typeof t.passingScorePercent === 'number' && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span>Pass {t.passingScorePercent}%</span>
-                        </>
-                      )}
-                      <span aria-hidden="true">·</span>
-                      <span className={t.status === 'published' ? 'text-emerald-700 dark:text-emerald-400 font-medium' : 'text-amber-700 dark:text-amber-300 font-medium'}>
-                        {t.status === 'published' ? 'Published' : 'Draft'}
-                      </span>
-                    </div>
-                    <h3 className="font-display text-lg font-bold tracking-tight text-[var(--el-text)]">{t.title}</h3>
+        <div className="space-y-4">
+          {adminTests.length > 0 && (
+            <section className="bg-[var(--el-panel)] border border-[var(--el-border)] rounded-2xl p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-start gap-2.5">
+                  <FolderOpen className="w-5 h-5 text-[var(--el-accent-text)] shrink-0 mt-0.5" />
+                  <div>
+                    <h2 className="font-display text-base font-semibold tracking-tight text-[var(--el-text)]">
+                      Add Tests to Chapter
+                    </h2>
+                    <p className="text-xs text-[var(--el-text-sec)]">
+                      Check any tests below, enter or select a target chapter, and assign them into that folder.
+                    </p>
                   </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
+                </div>
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="font-mono px-2.5 py-1 rounded-lg bg-[var(--el-subtle)] border border-[var(--el-border)] text-[var(--el-text)] tabular-nums">
+                    {selectedTestIdsForChapter.length} selected
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTestIdsForChapter(adminTests.map((t) => t.id))}
+                    className="min-h-[36px] px-2.5 py-1 rounded-lg border border-[var(--el-border-input)] bg-[var(--el-subtle)] hover:bg-[var(--el-subtle-hover)] text-[var(--el-text)] font-medium cursor-pointer"
+                  >
+                    Select All
+                  </button>
+                  {selectedTestIdsForChapter.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => handleOpenQuickSettings(t)}
-                      className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-medium cursor-pointer ${
-                        quickSettingsTestId === t.id
-                          ? 'border-[var(--el-active-border)] bg-[var(--el-active-bg)] text-[var(--el-active-text)]'
-                          : 'border-[var(--el-border-input)] bg-[var(--el-subtle)] hover:bg-[var(--el-subtle-hover)] text-[var(--el-text)]'
-                      }`}
+                      onClick={() => setSelectedTestIdsForChapter([])}
+                      className="min-h-[36px] px-2.5 py-1 rounded-lg border border-[var(--el-border-input)] bg-[var(--el-subtle)] hover:bg-[var(--el-subtle-hover)] text-[var(--el-text-sec)] cursor-pointer"
                     >
-                      <SlidersHorizontal className="w-3.5 h-3.5" />
-                      <span>Settings</span>
+                      Clear
                     </button>
+                  )}
+                </div>
+              </div>
 
-                    <button
-                      type="button"
-                      onClick={() => void handleLoadTestForEdit(t)}
-                      className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--el-border-input)] bg-[var(--el-subtle)] hover:bg-[var(--el-subtle-hover)] text-xs font-medium text-[var(--el-text)] cursor-pointer"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                      <span>Edit Questions</span>
-                    </button>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                <div>
+                  <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1">
+                    Target Chapter
+                  </label>
+                  <input
+                    type="text"
+                    list="el-bulk-chapters"
+                    value={bulkTargetChapter}
+                    onChange={(e) => setBulkTargetChapter(e.target.value)}
+                    placeholder="e.g. Pronoun, Percentage"
+                    className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[var(--el-border-input)] bg-[var(--el-input)] text-base sm:text-sm text-[var(--el-text)] placeholder:text-[var(--el-text-muted)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
+                  />
+                  <datalist id="el-bulk-chapters">
+                    {existingChaptersForBulk.map((c) => (
+                      <option key={c} value={c} />
+                    ))}
+                  </datalist>
+                </div>
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void toggleTestStatus(t, t.status === 'published' ? 'draft' : 'published')
-                      }
-                      className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--el-border-input)] bg-[var(--el-subtle)] hover:bg-[var(--el-subtle-hover)] text-xs font-medium text-[var(--el-text)] cursor-pointer"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                      <span>{t.status === 'published' ? 'Unpublish' : 'Publish'}</span>
-                    </button>
+                <div>
+                  <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1">
+                    Target Subject (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    list="el-bulk-subjects"
+                    value={bulkTargetSubject}
+                    onChange={(e) => setBulkTargetSubject(e.target.value)}
+                    placeholder="Keep each test's current subject"
+                    className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[var(--el-border-input)] bg-[var(--el-input)] text-base sm:text-sm text-[var(--el-text)] placeholder:text-[var(--el-text-muted)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
+                  />
+                  <datalist id="el-bulk-subjects">
+                    {existingSubjects.map((s) => (
+                      <option key={s} value={s} />
+                    ))}
+                  </datalist>
+                </div>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedAnalyticsTestId(t.id);
-                        setSubTab('analytics');
-                      }}
-                      className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--el-border-input)] bg-[var(--el-subtle)] hover:bg-[var(--el-subtle-hover)] text-xs font-medium text-[var(--el-text)] cursor-pointer"
-                    >
-                      <BarChart3 className="w-3.5 h-3.5" />
-                      <span>Analytics</span>
-                    </button>
+                <button
+                  type="button"
+                  disabled={
+                    bulkAssigning ||
+                    selectedTestIdsForChapter.length === 0 ||
+                    bulkTargetChapter.trim().length === 0
+                  }
+                  onClick={() => void handleBulkAssignToChapter()}
+                  className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-[#7D70F8] to-[#685AE8] hover:from-[#8C80FF] hover:to-[#7668F5] disabled:opacity-50 text-white text-sm font-semibold transition-all cursor-pointer"
+                >
+                  {bulkAssigning ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <FolderOpen className="w-4 h-4" />
+                  )}
+                  <span>
+                    {bulkAssigning
+                      ? 'Assigning...'
+                      : `Add ${selectedTestIdsForChapter.length || ''} Test${selectedTestIdsForChapter.length === 1 ? '' : 's'} to Chapter`}
+                  </span>
+                </button>
+              </div>
 
-                    {confirmDeleteId === t.id ? (
-                      <div className="inline-flex items-center gap-1.5">
+              {existingChaptersForBulk.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  <span className="text-[11px] font-medium text-[var(--el-text-muted)] mr-1">
+                    Quick-pick chapter:
+                  </span>
+                  {existingChaptersForBulk.map((chap) => {
+                    const isPicked = bulkTargetChapter.trim().toLowerCase() === chap.toLowerCase();
+                    return (
+                      <button
+                        key={chap}
+                        type="button"
+                        onClick={() => setBulkTargetChapter(chap)}
+                        className={`px-2.5 py-1 rounded-lg text-xs border transition-colors cursor-pointer ${
+                          isPicked
+                            ? 'bg-gradient-to-r from-[#7D70F8] to-[#685AE8] border-transparent text-white font-semibold'
+                            : 'bg-[var(--el-subtle)] border-[var(--el-border-input)] text-[var(--el-text-sec)] hover:text-[var(--el-text)] hover:border-[var(--el-active-border)]'
+                        }`}
+                      >
+                        {chap}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+
+          <section className="bg-[var(--el-panel)] border border-[var(--el-border)] rounded-2xl divide-y divide-[var(--el-border)]">
+            {adminTests.length === 0 ? (
+              <div className="p-10 text-center">
+                <p className="text-sm text-[var(--el-text-sec)]">No mock tests created yet.</p>
+                <button
+                  type="button"
+                  onClick={() => setSubTab('ocr')}
+                  className="mt-4 min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#7D70F8] to-[#685AE8] hover:from-[#8C80FF] hover:to-[#7668F5] text-white text-sm font-semibold transition-all cursor-pointer"
+                >
+                  <UploadCloud className="w-4 h-4" />
+                  <span>Upload First Question Paper</span>
+                </button>
+              </div>
+            ) : (
+              adminTests.map((t) => {
+                const resolvedChapter = getTestChapter(t);
+                const isSelectedForChapter = selectedTestIdsForChapter.includes(t.id);
+                return (
+                  <div
+                    key={t.id}
+                    className={`p-5 space-y-4 transition-colors ${
+                      isSelectedForChapter ? 'bg-[var(--el-active-bg)]' : ''
+                    }`}
+                  >
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                      <div className="flex items-start gap-3 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={isSelectedForChapter}
+                          onChange={() => handleToggleTestForChapter(t.id)}
+                          aria-label={`Select ${t.title} for chapter assignment`}
+                          className="mt-1.5 w-4 h-4 rounded border-[var(--el-border-input)] bg-[var(--el-input)] text-[#7B6EF6] focus:ring-[#7B6EF6] shrink-0 cursor-pointer"
+                        />
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex items-center gap-2 text-xs text-[var(--el-text-sec)] tabular-nums flex-wrap">
+                            <span className="font-semibold text-[var(--el-accent-text)]">
+                              {t.subject} &gt; {resolvedChapter}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span>{t.questionCount} Questions</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{t.durationMinutes} min</span>
+                            <span aria-hidden="true">·</span>
+                            <span>
+                              +{t.marksPerQuestion} / {t.negativeMarks > 0 ? `-${t.negativeMarks}` : '0'} neg
+                            </span>
+                            {typeof t.passingScorePercent === 'number' && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span>Pass {t.passingScorePercent}%</span>
+                              </>
+                            )}
+                            <span aria-hidden="true">·</span>
+                            <span className={t.status === 'published' ? 'text-emerald-700 dark:text-emerald-400 font-medium' : 'text-amber-700 dark:text-amber-300 font-medium'}>
+                              {t.status === 'published' ? 'Published' : 'Draft'}
+                            </span>
+                          </div>
+                          <h3 className="font-display text-lg font-bold tracking-tight text-[var(--el-text)]">{t.title}</h3>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenQuickSettings(t)}
+                          className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-medium cursor-pointer ${
+                            quickSettingsTestId === t.id
+                              ? 'border-[var(--el-active-border)] bg-[var(--el-active-bg)] text-[var(--el-active-text)]'
+                              : 'border-[var(--el-border-input)] bg-[var(--el-subtle)] hover:bg-[var(--el-subtle-hover)] text-[var(--el-text)]'
+                          }`}
+                        >
+                          <SlidersHorizontal className="w-3.5 h-3.5" />
+                          <span>Settings</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => void handleLoadTestForEdit(t)}
+                          className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--el-border-input)] bg-[var(--el-subtle)] hover:bg-[var(--el-subtle-hover)] text-xs font-medium text-[var(--el-text)] cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span>Edit Questions</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void toggleTestStatus(t, t.status === 'published' ? 'draft' : 'published')
+                          }
+                          className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--el-border-input)] bg-[var(--el-subtle)] hover:bg-[var(--el-subtle-hover)] text-xs font-medium text-[var(--el-text)] cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>{t.status === 'published' ? 'Unpublish' : 'Publish'}</span>
+                        </button>
+
                         <button
                           type="button"
                           onClick={() => {
-                            void deleteMockTest(t.id);
-                            setConfirmDeleteId(null);
+                            setSelectedAnalyticsTestId(t.id);
+                            setSubTab('analytics');
                           }}
-                          className="min-h-[40px] px-3 py-2 rounded-xl bg-rose-600 text-white text-xs font-medium cursor-pointer"
+                          className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--el-border-input)] bg-[var(--el-subtle)] hover:bg-[var(--el-subtle-hover)] text-xs font-medium text-[var(--el-text)] cursor-pointer"
                         >
-                          Confirm Delete
+                          <BarChart3 className="w-3.5 h-3.5" />
+                          <span>Analytics</span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(null)}
-                          className="min-h-[40px] px-3 py-2 rounded-xl border border-[var(--el-border-input)] text-xs text-[var(--el-text-sec)] cursor-pointer"
-                        >
-                          Cancel
-                        </button>
+
+                        {confirmDeleteId === t.id ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void deleteMockTest(t.id);
+                                setSelectedTestIdsForChapter((prev) => prev.filter((id) => id !== t.id));
+                                setConfirmDeleteId(null);
+                              }}
+                              className="min-h-[40px] px-3 py-2 rounded-xl bg-rose-600 text-white text-xs font-medium cursor-pointer"
+                            >
+                              Confirm Delete
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="min-h-[40px] px-3 py-2 rounded-xl border border-[var(--el-border-input)] text-xs text-[var(--el-text-sec)] cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(t.id)}
+                            className="min-h-[40px] inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-medium text-rose-700 dark:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Delete</span>
+                          </button>
+                        )}
                       </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(t.id)}
-                        className="min-h-[40px] inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-medium text-rose-700 dark:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Delete</span>
-                      </button>
+                    </div>
+
+                    {quickSettingsTestId === t.id && (
+                      <div className="p-4 sm:p-5 rounded-xl bg-[var(--el-card)] border border-[var(--el-border-card)] space-y-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                          <div className="sm:col-span-2">
+                            <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1">Test Title</label>
+                            <input
+                              type="text"
+                              value={qsTitle}
+                              onChange={(e) => setQsTitle(e.target.value)}
+                              className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-[var(--el-border-input)] bg-[var(--el-input)] text-base sm:text-sm text-[var(--el-text)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1">Subject</label>
+                            <input
+                              type="text"
+                              list="el-qs-subjects"
+                              value={qsSubject}
+                              onChange={(e) => setQsSubject(e.target.value)}
+                              className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-[var(--el-border-input)] bg-[var(--el-input)] text-base sm:text-sm text-[var(--el-text)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
+                            />
+                            <datalist id="el-qs-subjects">
+                              {existingSubjects.map((s) => (
+                                <option key={s} value={s} />
+                              ))}
+                            </datalist>
+                          </div>
+                          <div>
+                            <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1">Chapter</label>
+                            <input
+                              type="text"
+                              list="el-qs-chapters"
+                              value={qsChapter}
+                              onChange={(e) => setQsChapter(e.target.value)}
+                              placeholder="e.g. Pronoun"
+                              className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-[var(--el-border-input)] bg-[var(--el-input)] text-base sm:text-sm text-[var(--el-text)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
+                            />
+                            <datalist id="el-qs-chapters">
+                              {getExistingChaptersForSubject(adminTests, qsSubject || undefined).map((c) => (
+                                <option key={c} value={c} />
+                              ))}
+                            </datalist>
+                          </div>
+                          <div>
+                            <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1">Time Limit (min)</label>
+                            <input
+                              type="number"
+                              min={1}
+                              max={300}
+                              value={qsDuration}
+                              onChange={(e) => setQsDuration(Math.max(1, Math.min(300, Number(e.target.value) || 30)))}
+                              className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-[var(--el-border-input)] bg-[var(--el-input)] font-mono text-base sm:text-sm text-[var(--el-text)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1">Marks / Question</label>
+                            <input
+                              type="number"
+                              min={1}
+                              max={100}
+                              value={qsMarks}
+                              onChange={(e) => setQsMarks(Math.max(1, Math.min(100, Number(e.target.value) || 1)))}
+                              className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-[var(--el-border-input)] bg-[var(--el-input)] font-mono text-base sm:text-sm text-[var(--el-text)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1">Negative Marks</label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={50}
+                              step="0.25"
+                              value={qsNegative}
+                              onChange={(e) => setQsNegative(Math.max(0, Math.min(50, Number(e.target.value) || 0)))}
+                              className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-[var(--el-border-input)] bg-[var(--el-input)] font-mono text-base sm:text-sm text-[var(--el-text)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1">Passing Score (%)</label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              value={qsPassing}
+                              onChange={(e) => setQsPassing(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
+                              className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-[var(--el-border-input)] bg-[var(--el-input)] font-mono text-base sm:text-sm text-[var(--el-text)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
+                            />
+                          </div>
+                          <div className="sm:col-span-2 lg:col-span-4">
+                            <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1">Description</label>
+                            <input
+                              type="text"
+                              value={qsDescription}
+                              onChange={(e) => setQsDescription(e.target.value)}
+                              className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-[var(--el-border-input)] bg-[var(--el-input)] text-base sm:text-sm text-[var(--el-text)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
+                          <div className="flex flex-wrap items-center gap-4 text-xs text-[var(--el-text-sec)]">
+                            <label className="inline-flex items-center gap-2 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={qsShuffleQ}
+                                onChange={(e) => setQsShuffleQ(e.target.checked)}
+                                className="w-4 h-4 rounded border-[var(--el-border-input)] bg-[var(--el-input)] text-[#7B6EF6] focus:ring-[#7B6EF6]"
+                              />
+                              <span>Shuffle Questions</span>
+                            </label>
+                            <label className="inline-flex items-center gap-2 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={qsShuffleOpt}
+                                onChange={(e) => setQsShuffleOpt(e.target.checked)}
+                                className="w-4 h-4 rounded border-[var(--el-border-input)] bg-[var(--el-input)] text-[#7B6EF6] focus:ring-[#7B6EF6]"
+                              />
+                              <span>Shuffle Options</span>
+                            </label>
+                            <label className="inline-flex items-center gap-2 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={qsApplyMarksToAll}
+                                onChange={(e) => setQsApplyMarksToAll(e.target.checked)}
+                                className="w-4 h-4 rounded border-[var(--el-border-input)] bg-[var(--el-input)] text-[#7B6EF6] focus:ring-[#7B6EF6]"
+                              />
+                              <span>Update marks on all questions</span>
+                            </label>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setQuickSettingsTestId(null)}
+                              className="min-h-[38px] px-3.5 py-1.5 rounded-lg border border-[var(--el-border-input)] bg-[var(--el-subtle)] text-xs font-medium text-[var(--el-text)] cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              disabled={qsSaving}
+                              onClick={() => void handleSaveQuickSettings(t)}
+                              className="min-h-[38px] px-4 py-1.5 rounded-lg bg-gradient-to-r from-[#7D70F8] to-[#685AE8] hover:from-[#8C80FF] hover:to-[#7668F5] disabled:opacity-60 text-white text-xs font-semibold transition-all cursor-pointer"
+                            >
+                              {qsSaving ? 'Saving...' : 'Save Settings'}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
                     )}
                   </div>
-                </div>
-
-                {quickSettingsTestId === t.id && (
-                  <div className="p-4 sm:p-5 rounded-xl bg-[var(--el-card)] border border-[var(--el-border-card)] space-y-4">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                      <div className="sm:col-span-2">
-                        <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1">Test Title</label>
-                        <input
-                          type="text"
-                          value={qsTitle}
-                          onChange={(e) => setQsTitle(e.target.value)}
-                          className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-[var(--el-border-input)] bg-[var(--el-input)] text-base sm:text-sm text-[var(--el-text)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1">Subject</label>
-                        <input
-                          type="text"
-                          value={qsSubject}
-                          onChange={(e) => setQsSubject(e.target.value)}
-                          className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-[var(--el-border-input)] bg-[var(--el-input)] text-base sm:text-sm text-[var(--el-text)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1">Time Limit (min)</label>
-                        <input
-                          type="number"
-                          min={1}
-                          max={300}
-                          value={qsDuration}
-                          onChange={(e) => setQsDuration(Math.max(1, Math.min(300, Number(e.target.value) || 30)))}
-                          className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-[var(--el-border-input)] bg-[var(--el-input)] font-mono text-base sm:text-sm text-[var(--el-text)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1">Marks / Question</label>
-                        <input
-                          type="number"
-                          min={1}
-                          max={100}
-                          value={qsMarks}
-                          onChange={(e) => setQsMarks(Math.max(1, Math.min(100, Number(e.target.value) || 1)))}
-                          className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-[var(--el-border-input)] bg-[var(--el-input)] font-mono text-base sm:text-sm text-[var(--el-text)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1">Negative Marks</label>
-                        <input
-                          type="number"
-                          min={0}
-                          max={50}
-                          step="0.25"
-                          value={qsNegative}
-                          onChange={(e) => setQsNegative(Math.max(0, Math.min(50, Number(e.target.value) || 0)))}
-                          className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-[var(--el-border-input)] bg-[var(--el-input)] font-mono text-base sm:text-sm text-[var(--el-text)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1">Passing Score (%)</label>
-                        <input
-                          type="number"
-                          min={0}
-                          max={100}
-                          value={qsPassing}
-                          onChange={(e) => setQsPassing(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
-                          className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-[var(--el-border-input)] bg-[var(--el-input)] font-mono text-base sm:text-sm text-[var(--el-text)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1">Description</label>
-                        <input
-                          type="text"
-                          value={qsDescription}
-                          onChange={(e) => setQsDescription(e.target.value)}
-                          className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-[var(--el-border-input)] bg-[var(--el-input)] text-base sm:text-sm text-[var(--el-text)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
-                      <div className="flex flex-wrap items-center gap-4 text-xs text-[var(--el-text-sec)]">
-                        <label className="inline-flex items-center gap-2 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={qsShuffleQ}
-                            onChange={(e) => setQsShuffleQ(e.target.checked)}
-                            className="w-4 h-4 rounded border-[var(--el-border-input)] bg-[var(--el-input)] text-[#7B6EF6] focus:ring-[#7B6EF6]"
-                          />
-                          <span>Shuffle Questions</span>
-                        </label>
-                        <label className="inline-flex items-center gap-2 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={qsShuffleOpt}
-                            onChange={(e) => setQsShuffleOpt(e.target.checked)}
-                            className="w-4 h-4 rounded border-[var(--el-border-input)] bg-[var(--el-input)] text-[#7B6EF6] focus:ring-[#7B6EF6]"
-                          />
-                          <span>Shuffle Options</span>
-                        </label>
-                        <label className="inline-flex items-center gap-2 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={qsApplyMarksToAll}
-                            onChange={(e) => setQsApplyMarksToAll(e.target.checked)}
-                            className="w-4 h-4 rounded border-[var(--el-border-input)] bg-[var(--el-input)] text-[#7B6EF6] focus:ring-[#7B6EF6]"
-                          />
-                          <span>Update marks on all questions</span>
-                        </label>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setQuickSettingsTestId(null)}
-                          className="min-h-[38px] px-3.5 py-1.5 rounded-lg border border-[var(--el-border-input)] bg-[var(--el-subtle)] text-xs font-medium text-[var(--el-text)] cursor-pointer"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="button"
-                          disabled={qsSaving}
-                          onClick={() => void handleSaveQuickSettings(t)}
-                          className="min-h-[38px] px-4 py-1.5 rounded-lg bg-gradient-to-r from-[#7D70F8] to-[#685AE8] hover:from-[#8C80FF] hover:to-[#7668F5] disabled:opacity-60 text-white text-xs font-semibold transition-all cursor-pointer"
-                        >
-                          {qsSaving ? 'Saving...' : 'Save Settings'}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            ))
-          )}
-        </section>
+                );
+              })
+            )}
+          </section>
+        </div>
       )}
 
       {/* SUB-TAB 3: ADMIN STUDENT PERFORMANCE ANALYTICS */}

@@ -20,6 +20,7 @@ export interface MockTest {
   id: string;
   title: string;
   subject: string;
+  chapter?: string;
   description: string;
   durationMinutes: number;
   marksPerQuestion: number;

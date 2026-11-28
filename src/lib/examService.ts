@@ -202,6 +202,7 @@ export interface SaveTestPayload {
   existingTestId?: string;
   title: string;
   subject: string;
+  chapter?: string;
   description: string;
   durationMinutes: number;
   marksPerQuestion: number;
@@ -229,7 +230,7 @@ export async function saveMockTestWithKey(payload: SaveTestPayload): Promise<str
       (q.options[2] || 'Option C').trim().slice(0, 500),
       (q.options[3] || 'Option D').trim().slice(0, 500),
     ],
-    topic: (q.topic || payload.subject || 'General').trim().slice(0, 80),
+    topic: (q.topic || payload.chapter || payload.subject || 'General').trim().slice(0, 80),
     difficulty: q.difficulty || 'Medium',
     marks: Math.max(1, Math.min(100, Number(q.marks) || payload.marksPerQuestion || 1)),
   }));
@@ -253,6 +254,7 @@ export async function saveMockTestWithKey(payload: SaveTestPayload): Promise<str
   );
   const shuffleQuestions = Boolean(payload.shuffleQuestions);
   const shuffleOptions = Boolean(payload.shuffleOptions);
+  const cleanChapter = (payload.chapter || '').trim().slice(0, 80);
 
   try {
     const existingSnap = payload.existingTestId ? await getDoc(testRef) : null;
@@ -261,6 +263,7 @@ export async function saveMockTestWithKey(payload: SaveTestPayload): Promise<str
       await updateDoc(testRef, {
         title: payload.title.trim().slice(0, 160),
         subject: payload.subject.trim().slice(0, 80),
+        chapter: cleanChapter,
         description: payload.description.trim().slice(0, 500),
         durationMinutes: Math.max(1, Math.min(300, Math.round(payload.durationMinutes))),
         marksPerQuestion: Math.max(1, Math.min(100, Number(payload.marksPerQuestion))),
@@ -279,6 +282,7 @@ export async function saveMockTestWithKey(payload: SaveTestPayload): Promise<str
         id: testId,
         title: payload.title.trim().slice(0, 160),
         subject: payload.subject.trim().slice(0, 80),
+        chapter: cleanChapter,
         description: payload.description.trim().slice(0, 500),
         durationMinutes: Math.max(1, Math.min(300, Math.round(payload.durationMinutes))),
         marksPerQuestion: Math.max(1, Math.min(100, Number(payload.marksPerQuestion))),
@@ -322,6 +326,7 @@ export async function updateTestSettingsAdmin(
   settings: {
     title: string;
     subject: string;
+    chapter?: string;
     description: string;
     durationMinutes: number;
     marksPerQuestion: number;
@@ -339,11 +344,13 @@ export async function updateTestSettingsAdmin(
     ? test.questions.map((q) => ({ ...q, marks: cleanMarks }))
     : test.questions;
   const totalMarks = updatedQuestions.reduce((acc, q) => acc + q.marks, 0);
+  const cleanChapter = (settings.chapter ?? test.chapter ?? '').trim().slice(0, 80);
 
   try {
     await updateDoc(doc(db, 'tests', test.id), {
       title: settings.title.trim().slice(0, 160),
       subject: settings.subject.trim().slice(0, 80),
+      chapter: cleanChapter,
       description: settings.description.trim().slice(0, 500),
       durationMinutes: Math.max(1, Math.min(300, Math.round(settings.durationMinutes))),
       marksPerQuestion: cleanMarks,
@@ -357,6 +364,39 @@ export async function updateTestSettingsAdmin(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function assignTestsToChapterAdmin(
+  tests: MockTest[],
+  targetChapter: string,
+  targetSubject?: string,
+): Promise<void> {
+  const db = requireDb();
+  const cleanChapter = targetChapter.trim().slice(0, 80);
+  const cleanSubject = (targetSubject || '').trim().slice(0, 80);
+  if (cleanChapter.length < 1) {
+    throw new Error('Please enter a chapter name.');
+  }
+
+  for (const test of tests) {
+    const path = `tests/${test.id}`;
+    try {
+      const updatePayload: {
+        chapter: string;
+        subject?: string;
+        updatedAt: ReturnType<typeof serverTimestamp>;
+      } = {
+        chapter: cleanChapter,
+        updatedAt: serverTimestamp(),
+      };
+      if (cleanSubject.length >= 2) {
+        updatePayload.subject = cleanSubject;
+      }
+      await updateDoc(doc(db, 'tests', test.id), updatePayload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
   }
 }
 

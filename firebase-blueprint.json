@@ -34,6 +34,7 @@
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "title": { "type": "string", "minLength": 2, "maxLength": 160 },
         "subject": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "chapter": { "type": "string", "maxLength": 80 },
         "description": { "type": "string", "maxLength": 500 },
         "durationMinutes": { "type": "number" },
         "marksPerQuestion": { "type": "number" },
