@@ -17,7 +17,7 @@ import {
 } from './lib/examService';
 import type { MockTest, TestAttempt } from './types/exam';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { Navbar, type AppTab } from './components/Navbar';
+import { Navbar, type AppTab, type ThemeMode } from './components/Navbar';
 import { TestCatalogView } from './components/TestCatalogView';
 import { QuizRunnerView } from './components/QuizRunnerView';
 import { ResultAnalyticsView, type ResultViewSection } from './components/ResultAnalyticsView';
@@ -37,7 +37,34 @@ function ExamLensApp() {
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const authResolverRef = useRef<((user: User | null) => void) | null>(null);
 
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    if (typeof window === 'undefined') return 'dark';
+    try {
+      return window.localStorage.getItem('examlens_theme') === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    try {
+      window.localStorage.setItem('examlens_theme', theme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme]);
+
   const [activeTab, setActiveTab] = useState<AppTab>('tests');
+  const [selectedSubject, setSelectedSubject] = useState<string>('All');
+  const [selectedChapter, setSelectedChapter] = useState<string>('All');
+  const [selectedTestId, setSelectedTestId] = useState<string | null>(null);
   const [publishedTests, setPublishedTests] = useState<MockTest[]>([]);
   const [testsLoading, setTestsLoading] = useState(true);
 
@@ -54,6 +81,10 @@ function ExamLensApp() {
     useState<ResultViewSection>('dashboard');
   const [submittingQuiz, setSubmittingQuiz] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+
+  const attemptedTestIds = useMemo(() => {
+    return new Set(myAttempts.map((a) => a.testId));
+  }, [myAttempts]);
 
   useEffect(() => {
     if (!isFirebaseConfigured) return;
@@ -89,7 +120,7 @@ function ExamLensApp() {
   }, []);
 
   useEffect(() => {
-    if (!isFirebaseConfigured) {
+    if (!isFirebaseConfigured || !auth) {
       setAuthReady(true);
       return;
     }
@@ -186,6 +217,7 @@ function ExamLensApp() {
   };
 
   const handleSignOut = useCallback(async () => {
+    if (!auth) return;
     setAuthLoading(true);
     try {
       await signOut(auth);
@@ -203,6 +235,19 @@ function ExamLensApp() {
     setActiveTab(tab);
     window.scrollTo({ top: 0, behavior: 'instant' });
   };
+
+  const handleSelectTreeNode = useCallback(
+    (selection: { subject: string; chapter: string; testId: string | null }) => {
+      setActiveTest(null);
+      setActiveAttempt(null);
+      setActiveTab('tests');
+      setSelectedSubject(selection.subject);
+      setSelectedChapter(selection.chapter);
+      setSelectedTestId(selection.testId);
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    },
+    [],
+  );
 
   const handleStartTest = async (test: MockTest) => {
     if (!user || !user.emailVerified) {
@@ -259,7 +304,7 @@ function ExamLensApp() {
   const unverifiedSignedInUser = user && !user.emailVerified ? user : null;
 
   return (
-    <div className="min-h-[100dvh] bg-slate-50 text-slate-900 flex flex-col">
+    <div className="min-h-[100dvh] bg-[var(--el-canvas)] text-[var(--el-text)] flex flex-col md:flex-row">
       <Navbar
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
@@ -269,115 +314,129 @@ function ExamLensApp() {
         onSignOut={() => void handleSignOut()}
         authLoading={authLoading}
         hideMobileBottomBar={isInQuiz}
+        theme={theme}
+        onToggleTheme={setTheme}
+        publishedTests={publishedTests}
+        attemptedTestIds={attemptedTestIds}
+        selectedSubject={selectedSubject}
+        selectedChapter={selectedChapter}
+        selectedTestId={selectedTestId}
+        onSelectTreeNode={handleSelectTreeNode}
       />
 
-      {!isFirebaseConfigured && (
-        <div className="bg-amber-50 border-b border-amber-200">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm text-amber-900">
-            <span>
-              <span className="font-semibold">Firebase setup required:</span> Set{' '}
-              <code className="font-mono text-xs bg-amber-100 px-1 py-0.5 rounded">
-                VITE_FIREBASE_API_KEY
-              </code>{' '}
-              in your GitHub Actions Variables/Secrets, or connect directly right now.
-            </span>
-            <button
-              type="button"
-              onClick={() => setConnectModalOpen(true)}
-              className="px-3.5 py-1.5 rounded-lg bg-amber-900 hover:bg-amber-950 text-white text-xs font-semibold cursor-pointer"
-            >
-              Connect Firebase
-            </button>
+      <div className="flex-1 min-w-0 flex flex-col">
+        {!isFirebaseConfigured && (
+          <div className="bg-amber-50 border-b border-amber-200 dark:bg-amber-500/10 dark:border-amber-500/25">
+            <div className="max-w-[1320px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm text-amber-900 dark:text-amber-200">
+              <span>
+                <span className="font-semibold text-amber-950 dark:text-amber-100">Firebase setup required:</span> Set{' '}
+                <code className="font-mono text-xs bg-amber-200/70 dark:bg-amber-500/20 px-1.5 py-0.5 rounded text-amber-950 dark:text-amber-100">
+                  VITE_FIREBASE_API_KEY
+                </code>{' '}
+                in your environment, or connect directly right now.
+              </span>
+              <button
+                type="button"
+                onClick={() => setConnectModalOpen(true)}
+                className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#7D70F8] to-[#685AE8] hover:from-[#8C80FF] hover:to-[#7668F5] text-white text-xs font-semibold transition-all cursor-pointer"
+              >
+                Connect Firebase
+              </button>
+            </div>
           </div>
-        </div>
-      )}
-
-      {isFirebaseConfigured && connectionError && (
-        <div className="bg-red-50 border-b border-red-200">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm text-red-900">
-            <span className="truncate max-w-3xl">
-              <span className="font-semibold">Firebase connection error:</span> {connectionError}
-            </span>
-            <button
-              type="button"
-              onClick={() => setConnectModalOpen(true)}
-              className="px-3 py-1.5 rounded-lg bg-red-800 hover:bg-red-900 text-white text-xs font-semibold cursor-pointer"
-            >
-              Update Firebase Key
-            </button>
-          </div>
-        </div>
-      )}
-
-      {unverifiedSignedInUser && (
-        <div className="bg-amber-50 border-b border-amber-200">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm text-amber-900">
-            <span>
-              Verify <span className="font-semibold">{unverifiedSignedInUser.email}</span> to save test scores and access analytics.
-            </span>
-            <button
-              type="button"
-              onClick={() => void handleOpenAuthModal()}
-              className="px-3 py-1.5 rounded-lg bg-amber-900 text-white text-xs font-medium cursor-pointer"
-            >
-              Verify Email
-            </button>
-          </div>
-        </div>
-      )}
-
-      <main className={`flex-1 ${isInQuiz ? '' : 'pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:pb-12'}`}>
-        {activeTest ? (
-          <QuizRunnerView
-            test={activeTest}
-            user={user}
-            submitting={submittingQuiz}
-            submitError={submitError}
-            onSignIn={handleOpenAuthModal}
-            onSubmit={handleSubmitQuiz}
-            onExit={() => setActiveTest(null)}
-          />
-        ) : activeAttempt ? (
-          <ResultAnalyticsView
-            attempt={activeAttempt}
-            test={activeAttemptTest ?? testsById.get(activeAttempt.testId)}
-            initialView={activeAttemptInitialView}
-            onBack={() => setActiveAttempt(null)}
-            onRetake={(t) => handleStartTest(t)}
-          />
-        ) : activeTab === 'admin' && isAdmin && user && user.emailVerified ? (
-          <AdminStudioView
-            user={user}
-            isAdmin={isAdmin}
-            adminTests={adminTests}
-            allAttempts={allAttempts}
-            onSignIn={() => void handleOpenAuthModal()}
-            onInspectAttempt={(att, t) => handleOpenAttempt(att, t, 'dashboard')}
-          />
-        ) : activeTab === 'results' || activeTab === 'analytics' ? (
-          <StudentDashboardView
-            mode={activeTab}
-            user={user && user.emailVerified ? user : null}
-            attempts={myAttempts}
-            testsById={testsById}
-            loading={attemptsLoading}
-            onSignIn={() => void handleOpenAuthModal()}
-            onSelectAttempt={(att, initialView) => handleOpenAttempt(att, undefined, initialView)}
-            onBrowseTests={() => handleSelectTab('tests')}
-          />
-        ) : (
-          <TestCatalogView
-            tests={publishedTests}
-            loading={testsLoading}
-            myAttempts={myAttempts}
-            isSignedIn={Boolean(user && user.emailVerified)}
-            isAdmin={isAdmin}
-            onStartTest={(t) => void handleStartTest(t)}
-            onViewAttempt={(att, initialView) => handleOpenAttempt(att, undefined, initialView)}
-            onGoToAdmin={() => handleSelectTab('admin')}
-          />
         )}
-      </main>
+
+        {isFirebaseConfigured && connectionError && (
+          <div className="bg-rose-50 border-b border-rose-200 dark:bg-rose-500/10 dark:border-rose-500/25">
+            <div className="max-w-[1320px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm text-rose-900 dark:text-rose-200">
+              <span className="truncate max-w-3xl">
+                <span className="font-semibold text-rose-950 dark:text-rose-100">Firebase connection error:</span> {connectionError}
+              </span>
+              <button
+                type="button"
+                onClick={() => setConnectModalOpen(true)}
+                className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition-colors cursor-pointer"
+              >
+                Update Firebase Key
+              </button>
+            </div>
+          </div>
+        )}
+
+        {unverifiedSignedInUser && (
+          <div className="bg-amber-50 border-b border-amber-200 dark:bg-amber-500/10 dark:border-amber-500/25">
+            <div className="max-w-[1320px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm text-amber-900 dark:text-amber-200">
+              <span>
+                Verify <span className="font-semibold text-amber-950 dark:text-amber-100">{unverifiedSignedInUser.email}</span> to save test scores and access analytics.
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleOpenAuthModal()}
+                className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#7D70F8] to-[#685AE8] text-white text-xs font-semibold transition-all cursor-pointer"
+              >
+                Verify Email
+              </button>
+            </div>
+          </div>
+        )}
+
+        <main className={`flex-1 ${isInQuiz ? '' : 'pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:pb-12'}`}>
+          {activeTest ? (
+            <QuizRunnerView
+              test={activeTest}
+              user={user}
+              submitting={submittingQuiz}
+              submitError={submitError}
+              onSignIn={handleOpenAuthModal}
+              onSubmit={handleSubmitQuiz}
+              onExit={() => setActiveTest(null)}
+            />
+          ) : activeAttempt ? (
+            <ResultAnalyticsView
+              attempt={activeAttempt}
+              test={activeAttemptTest ?? testsById.get(activeAttempt.testId)}
+              initialView={activeAttemptInitialView}
+              onBack={() => setActiveAttempt(null)}
+              onRetake={(t) => handleStartTest(t)}
+            />
+          ) : activeTab === 'admin' && isAdmin && user && user.emailVerified ? (
+            <AdminStudioView
+              user={user}
+              isAdmin={isAdmin}
+              adminTests={adminTests}
+              allAttempts={allAttempts}
+              onSignIn={() => void handleOpenAuthModal()}
+              onInspectAttempt={(att, t) => handleOpenAttempt(att, t, 'dashboard')}
+            />
+          ) : activeTab === 'results' || activeTab === 'analytics' ? (
+            <StudentDashboardView
+              mode={activeTab}
+              user={user && user.emailVerified ? user : null}
+              attempts={myAttempts}
+              testsById={testsById}
+              loading={attemptsLoading}
+              onSignIn={() => void handleOpenAuthModal()}
+              onSelectAttempt={(att, initialView) => handleOpenAttempt(att, undefined, initialView)}
+              onBrowseTests={() => handleSelectTab('tests')}
+            />
+          ) : (
+            <TestCatalogView
+              tests={publishedTests}
+              loading={testsLoading}
+              myAttempts={myAttempts}
+              isSignedIn={Boolean(user && user.emailVerified)}
+              isAdmin={isAdmin}
+              selectedSubject={selectedSubject}
+              selectedChapter={selectedChapter}
+              selectedTestId={selectedTestId}
+              onSelectTreeNode={handleSelectTreeNode}
+              onStartTest={(t) => void handleStartTest(t)}
+              onViewAttempt={(att, initialView) => handleOpenAttempt(att, undefined, initialView)}
+              onGoToAdmin={() => handleSelectTab('admin')}
+            />
+          )}
+        </main>
+      </div>
 
       <AuthModal
         isOpen={authModalOpen}

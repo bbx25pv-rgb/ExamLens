@@ -184,26 +184,26 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
   if (!isSignedIn) {
     return (
       <div className="max-w-lg mx-auto px-4 py-14">
-        <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center shadow-sm">
-          <LogIn className="w-10 h-10 text-blue-600 mx-auto mb-3" />
-          <h2 className="font-display text-xl font-bold text-slate-900">
+        <div className="bg-[var(--el-panel)] border border-[var(--el-border-card)] rounded-2xl p-8 text-center">
+          <LogIn className="w-10 h-10 text-[var(--el-accent-text)] mx-auto mb-3" />
+          <h2 className="font-display text-xl font-bold tracking-tight text-[var(--el-text)]">
             Sign In Required to Start Test
           </h2>
-          <p className="mt-2 text-sm text-slate-600 leading-relaxed">
-            Please sign in with a verified account to attempt <span className="font-medium text-slate-900">{test.title}</span> and save your instant analytics.
+          <p className="mt-2 text-sm text-[var(--el-text-sec)] leading-relaxed">
+            Please sign in with a verified account to attempt <span className="font-medium text-[var(--el-text)]">{test.title}</span> and save your instant analytics.
           </p>
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
             <button
               type="button"
               onClick={onExit}
-              className="min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-medium text-slate-700 cursor-pointer"
+              className="min-h-[44px] px-4 py-2.5 rounded-xl border border-[var(--el-border)] bg-[var(--el-subtle)] hover:bg-[var(--el-subtle-hover)] text-sm font-medium text-[var(--el-text)] cursor-pointer"
             >
               Back to Tests
             </button>
             <button
               type="button"
               onClick={() => void onSignIn()}
-              className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold cursor-pointer"
+              className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#7D70F8] to-[#685AE8] hover:from-[#8C80FF] hover:to-[#7668F5] text-white text-sm font-semibold transition-all cursor-pointer"
             >
               <LogIn className="w-4 h-4" />
               <span>Sign In / Sign Up</span>
@@ -217,11 +217,11 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
   if (!currentQuestion) {
     return (
       <div className="max-w-xl mx-auto p-6 text-center">
-        <p className="text-slate-600">This test has no questions.</p>
+        <p className="text-[var(--el-text-sec)]">This test has no questions.</p>
         <button
           type="button"
           onClick={onExit}
-          className="mt-4 min-h-[44px] px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-medium cursor-pointer"
+          className="mt-4 min-h-[44px] px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#7D70F8] to-[#685AE8] text-white text-sm font-medium transition-all cursor-pointer"
         >
           Back to Tests
         </button>
@@ -233,36 +233,38 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
   const isMarked = Boolean(markedIds[currentQuestion.id]);
 
   return (
-    <div className="min-h-[calc(100dvh-3.5rem)] pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-10 bg-slate-50">
-      {/* Compact Sticky Quiz Status Bar (<= 56px) */}
-      <div className="sticky top-14 md:top-16 z-20 bg-white border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 min-h-[52px] py-1.5 flex items-center justify-between gap-2 sm:gap-3">
+    <div className="min-h-[calc(100dvh-3.5rem)] md:min-h-[100dvh] pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-10 bg-[var(--el-canvas)]">
+      {/* Compact Sticky Quiz Status Bar */}
+      <div className="sticky top-14 md:top-0 z-20 bg-[var(--el-sidebar)]/95 backdrop-blur-md border-b border-[var(--el-border)]">
+        <div className="max-w-[1320px] mx-auto px-3 sm:px-6 min-h-[52px] py-1.5 flex items-center justify-between gap-2 sm:gap-3">
           <button
             type="button"
             onClick={onExit}
-            className="min-h-[44px] inline-flex items-center gap-1 sm:gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 shrink-0 cursor-pointer"
+            className="min-h-[44px] inline-flex items-center gap-1 sm:gap-1.5 text-sm font-medium text-[var(--el-text-sec)] hover:text-[var(--el-text)] shrink-0 cursor-pointer"
           >
             <ChevronLeft className="w-4 h-4" />
             <span>Exit</span>
           </button>
 
           <div className="min-w-0 text-center flex-1">
-            <p className="text-xs sm:text-sm font-semibold text-slate-900 truncate max-w-[130px] min-[400px]:max-w-[200px] sm:max-w-md mx-auto">
+            <p className="text-xs sm:text-sm font-semibold text-[var(--el-text)] truncate max-w-[130px] min-[400px]:max-w-[200px] sm:max-w-md mx-auto">
               {test.title}
             </p>
-            <p className="text-[11px] text-slate-500 font-mono tabular-nums">
+            <p className="text-[11px] text-[var(--el-text-muted)] font-mono tabular-nums">
               Question {currentIndex + 1} of {questions.length}
             </p>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
             <div
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-mono text-xs sm:text-sm font-semibold tabular-nums ${
-                isLowTime ? 'bg-red-50 text-red-700' : 'bg-slate-100 text-slate-800'
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-mono text-xs sm:text-sm font-semibold tabular-nums transition-colors ${
+                isLowTime
+                  ? 'bg-rose-600 text-white'
+                  : 'bg-[var(--el-subtle)] border border-[var(--el-border)] text-[var(--el-text)]'
               }`}
               aria-label="Time remaining"
             >
-              <Clock className="w-3.5 h-3.5" />
+              <Clock className="w-3.5 h-3.5 text-[var(--el-accent-text)]" />
               <span>{formatDuration(secondsLeft)}</span>
             </div>
 
@@ -270,7 +272,7 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
               type="button"
               onClick={() => setPaletteOpen(true)}
               aria-label="Open question palette"
-              className="lg:hidden min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"
+              className="lg:hidden min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg border border-[var(--el-border)] bg-[var(--el-subtle)] text-[var(--el-text-sec)] hover:text-[var(--el-text)] cursor-pointer"
             >
               <Grid className="w-4 h-4" />
             </button>
@@ -278,7 +280,7 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
             <button
               type="button"
               onClick={() => setConfirmOpen(true)}
-              className="hidden md:inline-flex min-h-[40px] items-center gap-1.5 px-4 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-medium transition-colors cursor-pointer"
+              className="hidden md:inline-flex min-h-[40px] items-center gap-1.5 px-4 py-1.5 rounded-xl bg-gradient-to-r from-[#7D70F8] to-[#685AE8] hover:from-[#8C80FF] hover:to-[#7668F5] text-white text-xs sm:text-sm font-semibold transition-all cursor-pointer"
             >
               <Send className="w-3.5 h-3.5" />
               <span>Submit Test</span>
@@ -287,23 +289,23 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
         </div>
 
         {/* Hairline Progress Bar */}
-        <div className="h-1 bg-slate-100 w-full">
+        <div className="h-1 bg-[var(--el-subtle)] w-full">
           <div
-            className="h-full bg-blue-600 transition-all duration-200"
+            className="h-full bg-gradient-to-r from-[#7D70F8] to-[#9B91FF] transition-all duration-200"
             style={{ width: `${progressPct}%` }}
           />
         </div>
       </div>
 
       {/* Main Split Stage */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-5 md:pt-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="max-w-[1320px] mx-auto px-4 sm:px-6 pt-5 md:pt-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Question Card */}
-        <div className="lg:col-span-8 bg-white border border-slate-200 rounded-2xl p-5 sm:p-8">
-          <div className="flex items-center justify-between gap-4 flex-wrap pb-4 border-b border-slate-100">
-            <div className="flex items-center gap-2 text-xs text-slate-500 tabular-nums flex-wrap">
-              <span className="font-mono font-semibold text-slate-900">Q{currentQuestion.number}</span>
+        <div className="lg:col-span-8 bg-[var(--el-panel)] border border-[var(--el-border-card)] rounded-2xl p-5 sm:p-8">
+          <div className="flex items-center justify-between gap-4 flex-wrap pb-4 border-b border-[var(--el-border)]">
+            <div className="flex items-center gap-2 text-xs text-[var(--el-text-sec)] tabular-nums flex-wrap">
+              <span className="font-mono font-bold text-[var(--el-text)]">Q{currentQuestion.number}</span>
               <span aria-hidden="true">·</span>
-              <span>{currentQuestion.topic}</span>
+              <span className="font-medium text-[var(--el-accent-text)]">{currentQuestion.topic}</span>
               <span aria-hidden="true">·</span>
               <span>{currentQuestion.difficulty}</span>
               <span aria-hidden="true">·</span>
@@ -311,14 +313,14 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
             </div>
 
             {isMarked && (
-              <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700">
-                <Bookmark className="w-3.5 h-3.5 fill-amber-500 text-amber-600" />
+              <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700 dark:text-amber-300">
+                <Bookmark className="w-3.5 h-3.5 fill-amber-500 text-amber-600 dark:fill-amber-400 dark:text-amber-300" />
                 Marked for Review
               </span>
             )}
           </div>
 
-          <div className="mt-5 text-base sm:text-lg font-medium text-slate-900 leading-relaxed whitespace-pre-wrap">
+          <div className="mt-5 text-base sm:text-lg font-medium text-[var(--el-text)] leading-relaxed whitespace-pre-wrap">
             {currentQuestion.text}
           </div>
 
@@ -334,17 +336,17 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
                   role="radio"
                   aria-checked={isSelected}
                   onClick={() => handleSelectOption(origIdx)}
-                  className={`w-full min-h-[54px] text-left p-3.5 sm:p-4 rounded-xl border transition-all flex items-start gap-3.5 cursor-pointer active:scale-[0.995] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                  className={`w-full min-h-[54px] text-left p-3.5 sm:p-4 rounded-xl border transition-all flex items-start gap-3.5 cursor-pointer active:scale-[0.995] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7B6EF6] ${
                     isSelected
-                      ? 'border-blue-600 bg-blue-50/70 text-slate-900'
-                      : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/60 text-slate-800'
+                      ? 'border-[var(--el-active-border)] bg-[var(--el-active-bg)] text-[var(--el-text)] font-medium'
+                      : 'border-[var(--el-border-card)] bg-[var(--el-card)] hover:border-[var(--el-active-border)]/60 hover:bg-[var(--el-card-hover)] text-[var(--el-text-sec)]'
                   }`}
                 >
                   <span
                     className={`w-7 h-7 rounded-lg font-mono text-xs font-semibold flex items-center justify-center shrink-0 mt-0.5 transition-colors ${
                       isSelected
-                        ? 'bg-blue-600 text-white'
-                        : 'bg-slate-100 text-slate-700'
+                        ? 'bg-[#7B6EF6] text-white'
+                        : 'bg-[var(--el-subtle)] text-[var(--el-text-sec)]'
                     }`}
                   >
                     {OPTION_LETTERS[displayIdx]}
@@ -355,12 +357,12 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
             })}
           </div>
 
-          <div className="mt-5 flex items-center justify-between pt-4 border-t border-slate-100">
+          <div className="mt-5 flex items-center justify-between pt-4 border-t border-[var(--el-border)]">
             <button
               type="button"
               onClick={handleClearChoice}
               disabled={selectedOpt === undefined}
-              className="min-h-[40px] px-3 py-1.5 text-xs font-medium text-slate-500 hover:text-slate-900 disabled:opacity-40 cursor-pointer"
+              className="min-h-[40px] px-3 py-1.5 text-xs font-medium text-[var(--el-text-muted)] hover:text-[var(--el-text)] disabled:opacity-40 cursor-pointer"
             >
               Clear Response
             </button>
@@ -371,11 +373,11 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
                 onClick={handleToggleMark}
                 className={`min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-xl border text-sm font-medium transition-colors cursor-pointer ${
                   isMarked
-                    ? 'border-amber-300 bg-amber-50 text-amber-800'
-                    : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+                    ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200'
+                    : 'border-[var(--el-border)] bg-[var(--el-subtle)] hover:bg-[var(--el-subtle-hover)] text-[var(--el-text)]'
                 }`}
               >
-                <Bookmark className={`w-4 h-4 ${isMarked ? 'fill-amber-500 text-amber-600' : ''}`} />
+                <Bookmark className={`w-4 h-4 ${isMarked ? 'fill-amber-500 text-amber-600 dark:fill-amber-400 dark:text-amber-300' : ''}`} />
                 <span>{isMarked ? 'Marked' : 'Mark for Review'}</span>
               </button>
 
@@ -383,7 +385,7 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
                 type="button"
                 disabled={currentIndex === 0}
                 onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
-                className="min-h-[44px] inline-flex items-center gap-1 px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-sm font-medium text-slate-700 cursor-pointer"
+                className="min-h-[44px] inline-flex items-center gap-1 px-4 py-2 rounded-xl border border-[var(--el-border)] bg-[var(--el-subtle)] hover:bg-[var(--el-subtle-hover)] disabled:opacity-40 text-sm font-medium text-[var(--el-text)] cursor-pointer"
               >
                 <ChevronLeft className="w-4 h-4" />
                 <span>Previous</span>
@@ -393,7 +395,7 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setCurrentIndex((i) => Math.min(questions.length - 1, i + 1))}
-                  className="min-h-[44px] inline-flex items-center gap-1 px-5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium cursor-pointer"
+                  className="min-h-[44px] inline-flex items-center gap-1 px-5 py-2 rounded-xl bg-gradient-to-r from-[#7D70F8] to-[#685AE8] hover:from-[#8C80FF] hover:to-[#7668F5] text-white text-sm font-semibold transition-all cursor-pointer"
                 >
                   <span>Next</span>
                   <ChevronRight className="w-4 h-4" />
@@ -402,7 +404,7 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setConfirmOpen(true)}
-                  className="min-h-[44px] inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium cursor-pointer"
+                  className="min-h-[44px] inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-gradient-to-r from-[#7D70F8] to-[#685AE8] hover:from-[#8C80FF] hover:to-[#7668F5] text-white text-sm font-semibold transition-all cursor-pointer"
                 >
                   <Send className="w-4 h-4" />
                   <span>Finish & Submit</span>
@@ -413,10 +415,10 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
         </div>
 
         {/* Desktop Question Palette Sidebar */}
-        <aside className="hidden lg:block lg:col-span-4 bg-white border border-slate-200 rounded-2xl p-5 sticky top-36">
+        <aside className="hidden lg:block lg:col-span-4 bg-[var(--el-panel)] border border-[var(--el-border-card)] rounded-2xl p-5 sticky top-20">
           <div className="flex items-center justify-between mb-4">
-            <h3 className="font-display text-base font-semibold text-slate-900">Question Palette</h3>
-            <span className="text-xs font-mono text-slate-500 tabular-nums">
+            <h3 className="font-display text-base font-bold tracking-tight text-[var(--el-text)]">Question Palette</h3>
+            <span className="text-xs font-mono text-[var(--el-text-sec)] tabular-nums">
               {counts.answered}/{questions.length} Done
             </span>
           </div>
@@ -427,9 +429,14 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
               const isAns = selections[q.id] !== undefined && selections[q.id] >= 0;
               const isMrk = Boolean(markedIds[q.id]);
 
-              let style = 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100';
-              if (isAns) style = 'bg-emerald-50 border-emerald-300 text-emerald-800';
-              if (isMrk) style = 'bg-amber-50 border-amber-300 text-amber-800';
+              let style =
+                'bg-[var(--el-subtle)] border-[var(--el-border)] text-[var(--el-text-sec)] hover:bg-[var(--el-subtle-hover)]';
+              if (isAns)
+                style =
+                  'bg-emerald-50 border-emerald-300 text-emerald-800 dark:bg-emerald-500/15 dark:border-emerald-500/40 dark:text-emerald-300';
+              if (isMrk)
+                style =
+                  'bg-amber-50 border-amber-300 text-amber-800 dark:bg-amber-500/15 dark:border-amber-500/40 dark:text-amber-200';
 
               return (
                 <button
@@ -437,7 +444,7 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
                   type="button"
                   onClick={() => setCurrentIndex(idx)}
                   className={`min-h-[42px] rounded-xl border font-mono text-xs font-semibold tabular-nums flex items-center justify-center transition-all cursor-pointer ${style} ${
-                    isCurrent ? 'ring-2 ring-blue-600 ring-offset-1' : ''
+                    isCurrent ? 'ring-2 ring-[#7B6EF6] ring-offset-1 ring-offset-[var(--el-ring-offset)]' : ''
                   }`}
                 >
                   {q.number}
@@ -446,17 +453,17 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
             })}
           </div>
 
-          <div className="mt-5 pt-4 border-t border-slate-100 grid grid-cols-3 gap-2 text-xs text-slate-600 tabular-nums">
+          <div className="mt-5 pt-4 border-t border-[var(--el-border)] grid grid-cols-3 gap-2 text-xs text-[var(--el-text-sec)] tabular-nums">
             <div className="flex items-center gap-1.5">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
               <span>{counts.answered} Answered</span>
             </div>
             <div className="flex items-center gap-1.5">
-              <Bookmark className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              <Bookmark className="w-3.5 h-3.5 text-amber-600 dark:text-amber-300 shrink-0" />
               <span>{counts.marked} Marked</span>
             </div>
             <div className="flex items-center gap-1.5">
-              <AlertCircle className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <AlertCircle className="w-3.5 h-3.5 text-[var(--el-text-muted)] shrink-0" />
               <span>{counts.unanswered} Left</span>
             </div>
           </div>
@@ -464,7 +471,7 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
           <button
             type="button"
             onClick={() => setConfirmOpen(true)}
-            className="mt-5 w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition-colors cursor-pointer"
+            className="mt-5 w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#7D70F8] to-[#685AE8] hover:from-[#8C80FF] hover:to-[#7668F5] text-white text-sm font-semibold transition-all cursor-pointer"
           >
             <Send className="w-4 h-4" />
             <span>Submit Test</span>
@@ -473,13 +480,13 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
       </div>
 
       {/* Mobile Bottom Thumb-Zone Quiz Action Bar */}
-      <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 px-2.5 sm:px-4 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom,0px))]">
+      <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[var(--el-sidebar)]/95 backdrop-blur-md border-t border-[var(--el-border)] px-2.5 sm:px-4 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom,0px))]">
         <div className="flex items-center justify-between gap-1.5 sm:gap-2">
           <button
             type="button"
             disabled={currentIndex === 0}
             onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
-            className="min-h-[44px] px-2.5 sm:px-3 rounded-xl border border-slate-200 bg-white disabled:opacity-40 text-xs font-medium text-slate-700 inline-flex items-center gap-1 shrink-0 cursor-pointer"
+            className="min-h-[44px] px-2.5 sm:px-3 rounded-xl border border-[var(--el-border)] bg-[var(--el-subtle)] disabled:opacity-40 text-xs font-medium text-[var(--el-text)] inline-flex items-center gap-1 shrink-0 cursor-pointer"
           >
             <ChevronLeft className="w-4 h-4" />
             <span>Prev</span>
@@ -490,11 +497,11 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
             onClick={handleToggleMark}
             className={`min-h-[44px] px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1 cursor-pointer ${
               isMarked
-                ? 'border-amber-300 bg-amber-50 text-amber-800'
-                : 'border-slate-200 bg-white text-slate-700'
+                ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200'
+                : 'border-[var(--el-border)] bg-[var(--el-subtle)] text-[var(--el-text)]'
             }`}
           >
-            <Bookmark className={`w-4 h-4 ${isMarked ? 'fill-amber-500 text-amber-600' : ''}`} />
+            <Bookmark className={`w-4 h-4 ${isMarked ? 'fill-amber-500 text-amber-600 dark:fill-amber-400 dark:text-amber-300' : ''}`} />
             <span>{isMarked ? 'Marked' : 'Mark'}</span>
           </button>
 
@@ -502,7 +509,7 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
             <button
               type="button"
               onClick={() => setCurrentIndex((i) => Math.min(questions.length - 1, i + 1))}
-              className="flex-1 min-h-[44px] px-4 rounded-xl bg-slate-900 text-white text-xs font-medium inline-flex items-center justify-center gap-1 cursor-pointer"
+              className="flex-1 min-h-[44px] px-4 rounded-xl bg-gradient-to-r from-[#7D70F8] to-[#685AE8] text-white text-xs font-semibold inline-flex items-center justify-center gap-1 transition-all cursor-pointer"
             >
               <span>Next</span>
               <ChevronRight className="w-4 h-4" />
@@ -511,7 +518,7 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
             <button
               type="button"
               onClick={() => setConfirmOpen(true)}
-              className="flex-1 min-h-[44px] px-4 rounded-xl bg-blue-600 text-white text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              className="flex-1 min-h-[44px] px-4 rounded-xl bg-gradient-to-r from-[#7D70F8] to-[#685AE8] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer"
             >
               <Send className="w-4 h-4" />
               <span>Submit</span>
@@ -522,7 +529,7 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
             <button
               type="button"
               onClick={() => setConfirmOpen(true)}
-              className="min-h-[44px] px-3.5 rounded-xl bg-blue-600 text-white text-xs font-medium inline-flex items-center justify-center cursor-pointer"
+              className="min-h-[44px] px-3.5 rounded-xl border border-[var(--el-accent-soft-border)] bg-[var(--el-accent-soft-bg)] text-[var(--el-accent-soft-text)] text-xs font-semibold inline-flex items-center justify-center transition-colors cursor-pointer"
             >
               Submit
             </button>
@@ -532,17 +539,17 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
 
       {/* Mobile Question Palette Bottom Sheet */}
       {paletteOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end lg:hidden">
-          <div className="w-full bg-white rounded-t-3xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] max-h-[82dvh] overflow-y-auto">
-            <div className="w-10 h-1.5 bg-slate-300 rounded-full mx-auto mb-4" />
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end lg:hidden">
+          <div className="w-full bg-[var(--el-panel)] border-t border-[var(--el-border-card)] rounded-t-3xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] max-h-[82dvh] overflow-y-auto">
+            <div className="w-10 h-1.5 bg-[var(--el-border)] rounded-full mx-auto mb-4" />
             <div className="flex items-center justify-between mb-4">
-              <h3 className="font-display text-base font-semibold text-slate-900">
+              <h3 className="font-display text-base font-bold tracking-tight text-[var(--el-text)]">
                 Jump to Question
               </h3>
               <button
                 type="button"
                 onClick={() => setPaletteOpen(false)}
-                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 cursor-pointer"
+                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-[var(--el-text-sec)] hover:bg-[var(--el-subtle)] cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -554,9 +561,13 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
                 const isAns = selections[q.id] !== undefined && selections[q.id] >= 0;
                 const isMrk = Boolean(markedIds[q.id]);
 
-                let style = 'bg-slate-50 border-slate-200 text-slate-700';
-                if (isAns) style = 'bg-emerald-50 border-emerald-300 text-emerald-800';
-                if (isMrk) style = 'bg-amber-50 border-amber-300 text-amber-800';
+                let style = 'bg-[var(--el-subtle)] border-[var(--el-border)] text-[var(--el-text-sec)]';
+                if (isAns)
+                  style =
+                    'bg-emerald-50 border-emerald-300 text-emerald-800 dark:bg-emerald-500/15 dark:border-emerald-500/40 dark:text-emerald-300';
+                if (isMrk)
+                  style =
+                    'bg-amber-50 border-amber-300 text-amber-800 dark:bg-amber-500/15 dark:border-amber-500/40 dark:text-amber-200';
 
                 return (
                   <button
@@ -567,7 +578,7 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
                       setPaletteOpen(false);
                     }}
                     className={`min-h-[44px] rounded-xl border font-mono text-sm font-semibold tabular-nums flex items-center justify-center cursor-pointer ${style} ${
-                      isCurrent ? 'ring-2 ring-blue-600' : ''
+                      isCurrent ? 'ring-2 ring-[#7B6EF6]' : ''
                     }`}
                   >
                     {q.number}
@@ -576,7 +587,7 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
               })}
             </div>
 
-            <div className="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600 tabular-nums">
+            <div className="mt-5 pt-4 border-t border-[var(--el-border)] flex items-center justify-between text-xs text-[var(--el-text-sec)] tabular-nums">
               <span>Answered: {counts.answered}</span>
               <span>Marked: {counts.marked}</span>
               <span>Remaining: {counts.unanswered}</span>
@@ -587,32 +598,32 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
 
       {/* Submit Confirmation Modal */}
       {confirmOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 p-6 shadow-xl max-h-[90dvh] overflow-y-auto">
-            <h3 className="font-display text-lg font-semibold text-slate-900">
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="max-w-md w-full bg-[var(--el-panel)] rounded-2xl border border-[var(--el-border-card)] p-6 shadow-2xl max-h-[90dvh] overflow-y-auto text-[var(--el-text)]">
+            <h3 className="font-display text-lg font-bold tracking-tight text-[var(--el-text)]">
               Submit Mock Test?
             </h3>
-            <p className="mt-1.5 text-sm text-slate-600">
+            <p className="mt-1.5 text-sm text-[var(--el-text-sec)]">
               Your responses will be graded immediately and your detailed performance analytics will be published.
             </p>
 
-            <div className="mt-4 grid grid-cols-3 gap-3 bg-slate-50 rounded-xl p-3.5 text-center tabular-nums">
+            <div className="mt-4 grid grid-cols-3 gap-3 bg-[var(--el-subtle)] border border-[var(--el-border)] rounded-xl p-3.5 text-center tabular-nums">
               <div>
-                <div className="font-mono text-lg font-bold text-emerald-700">{counts.answered}</div>
-                <div className="text-xs text-slate-600">Answered</div>
+                <div className="font-mono text-lg font-bold text-emerald-600 dark:text-emerald-400">{counts.answered}</div>
+                <div className="text-xs text-[var(--el-text-sec)]">Answered</div>
               </div>
               <div>
-                <div className="font-mono text-lg font-bold text-amber-700">{counts.marked}</div>
-                <div className="text-xs text-slate-600">Marked</div>
+                <div className="font-mono text-lg font-bold text-amber-600 dark:text-amber-300">{counts.marked}</div>
+                <div className="text-xs text-[var(--el-text-sec)]">Marked</div>
               </div>
               <div>
-                <div className="font-mono text-lg font-bold text-slate-700">{counts.unanswered}</div>
-                <div className="text-xs text-slate-600">Skipped</div>
+                <div className="font-mono text-lg font-bold text-[var(--el-text)]">{counts.unanswered}</div>
+                <div className="text-xs text-[var(--el-text-sec)]">Skipped</div>
               </div>
             </div>
 
             {(!user || !user.emailVerified) && (
-              <div className="mt-4 p-3 rounded-xl bg-blue-50 text-xs text-blue-800 leading-relaxed">
+              <div className="mt-4 p-3 rounded-xl bg-[var(--el-accent-soft-bg)] border border-[var(--el-accent-soft-border)] text-xs text-[var(--el-accent-soft-text)] leading-relaxed">
                 {user && !user.emailVerified
                   ? 'Please verify your email address to submit and save your instant analytics report. Your selected answers will be preserved.'
                   : 'Sign in with Email or Google to grade your test and save your instant analytics report. Your selected answers will be preserved.'}
@@ -620,7 +631,7 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
             )}
 
             {submitError && (
-              <div className="mt-4 p-3 rounded-xl bg-red-50 text-xs text-red-700 leading-relaxed">
+              <div className="mt-4 p-3 rounded-xl bg-rose-50 border border-rose-200 dark:bg-rose-500/10 dark:border-rose-500/30 text-xs text-rose-800 dark:text-rose-200 leading-relaxed">
                 {submitError}
               </div>
             )}
@@ -630,7 +641,7 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
                 type="button"
                 disabled={submitting}
                 onClick={() => setConfirmOpen(false)}
-                className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-medium text-slate-700 cursor-pointer"
+                className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl border border-[var(--el-border)] bg-[var(--el-subtle)] hover:bg-[var(--el-subtle-hover)] text-sm font-medium text-[var(--el-text)] cursor-pointer"
               >
                 Review Answers
               </button>
@@ -638,7 +649,7 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
                 type="button"
                 disabled={submitting}
                 onClick={handleConfirmSubmit}
-                className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-sm font-medium text-white cursor-pointer"
+                className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#7D70F8] to-[#685AE8] hover:from-[#8C80FF] hover:to-[#7668F5] disabled:opacity-60 text-sm font-semibold text-white transition-all cursor-pointer"
               >
                 {!user ? <LogIn className="w-4 h-4" /> : <Send className="w-4 h-4" />}
                 <span>

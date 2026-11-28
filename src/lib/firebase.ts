@@ -123,27 +123,72 @@ const firebaseConfig: FirebaseAppletConfig = {
     '(default)',
 };
 
-export const isFirebaseConfigured = Boolean(
-  resolvedApiKey && resolvedApiKey !== 'placeholder-api-key' && resolvedProjectId,
-);
+const isApiKeyPlausible =
+  Boolean(resolvedApiKey) &&
+  resolvedApiKey !== 'placeholder-api-key' &&
+  resolvedApiKey !== 'YOUR_FIREBASE_WEB_API_KEY' &&
+  resolvedApiKey.length >= 10 &&
+  Boolean(resolvedProjectId);
+
+let initializedApp: ReturnType<typeof initializeApp> | null = null;
+let initializedDb: ReturnType<typeof getFirestore> | null = null;
+let initializedAuth: ReturnType<typeof getAuth> | null = null;
+let initializedGoogleProvider: GoogleAuthProvider | null = null;
+let initError: string | null = null;
+
+if (isApiKeyPlausible) {
+  try {
+    initializedApp = initializeApp(firebaseConfig);
+    initializedDb = getFirestore(initializedApp, firebaseConfig.firestoreDatabaseId || '(default)');
+    initializedAuth = getAuth(initializedApp);
+    initializedGoogleProvider = new GoogleAuthProvider();
+  } catch (err) {
+    initError = err instanceof Error ? err.message : String(err);
+    console.warn('Firebase initialization failed:', initError);
+    initializedApp = null;
+    initializedDb = null;
+    initializedAuth = null;
+    initializedGoogleProvider = null;
+  }
+}
+
+export const db = initializedDb;
+export const auth = initializedAuth;
+export const googleProvider = initializedGoogleProvider;
+export const firebaseInitError = initError;
+export const isFirebaseConfigured = Boolean(initializedApp && initializedDb && initializedAuth);
+
+export function requireDb() {
+  if (!initializedDb) {
+    throw new Error('Firebase Firestore is not configured yet. Connect Firebase to continue.');
+  }
+  return initializedDb;
+}
+
+export function requireAuth() {
+  if (!initializedAuth) {
+    throw new Error('Firebase Auth is not configured yet. Connect Firebase to continue.');
+  }
+  return initializedAuth;
+}
 
 if (!isFirebaseConfigured && typeof window !== 'undefined') {
   console.warn(
-    'Firebase API key is missing. Set VITE_FIREBASE_API_KEY in your build environment, provide firebase-applet-config.json, or click "Connect Firebase" in the app.',
+    initError
+      ? `Firebase initialization error: ${initError}`
+      : 'Firebase API key is missing. Set VITE_FIREBASE_API_KEY in your build environment, provide firebase-applet-config.json, or click "Connect Firebase" in the app.',
   );
 }
-
-const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId || '(default)');
-export const auth = getAuth(app);
-export const googleProvider = new GoogleAuthProvider();
 
 export const BOOTSTRAPPED_ADMIN_EMAIL =
   cleanString(import.meta.env.VITE_ADMIN_EMAIL) || 'bbx25.pv@gmail.com';
 
 export async function testConnection(): Promise<{ ok: boolean; error?: string }> {
-  if (!isFirebaseConfigured) {
-    return { ok: false, error: 'Firebase API key is not configured.' };
+  if (!isFirebaseConfigured || !db) {
+    return {
+      ok: false,
+      error: firebaseInitError || 'Firebase API key is not configured.',
+    };
   }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
@@ -204,16 +249,17 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null,
 ): never {
+  const currentUser = auth?.currentUser ?? null;
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
+      userId: currentUser?.uid,
+      email: currentUser?.email,
+      emailVerified: currentUser?.emailVerified,
+      isAnonymous: currentUser?.isAnonymous,
+      tenantId: currentUser?.tenantId,
       providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
+        currentUser?.providerData?.map((provider) => ({
           providerId: provider.providerId,
           email: provider.email,
         })) || [],

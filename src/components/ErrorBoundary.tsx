@@ -32,18 +32,18 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-          <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
-            <div className="flex items-center gap-3 text-red-600 mb-3">
+        <div className="min-h-screen bg-[var(--el-canvas)] text-[var(--el-text)] flex items-center justify-center p-6">
+          <div className="max-w-md w-full bg-[var(--el-panel)] border border-[var(--el-border-card)] rounded-2xl p-6 shadow-2xl">
+            <div className="flex items-center gap-3 text-rose-600 dark:text-rose-400 mb-3">
               <AlertTriangle className="w-6 h-6 shrink-0" />
-              <h2 className="text-lg font-semibold text-slate-900">Something went wrong</h2>
+              <h2 className="text-lg font-semibold text-[var(--el-text)]">Something went wrong</h2>
             </div>
-            <p className="text-sm text-slate-600 leading-relaxed mb-5 break-words">
+            <p className="text-sm text-[var(--el-text-sec)] leading-relaxed mb-5 break-words">
               {this.state.message}
             </p>
             <button
               onClick={() => window.location.reload()}
-              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-medium hover:bg-slate-800 transition-colors cursor-pointer"
+              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#7D70F8] to-[#685AE8] text-white text-sm font-semibold hover:brightness-110 transition-all cursor-pointer shadow-lg shadow-[#685AE8]/20"
             >
               <RotateCcw className="w-4 h-4" />
               Reload ExamLens

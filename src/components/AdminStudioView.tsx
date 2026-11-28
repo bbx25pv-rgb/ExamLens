@@ -6,6 +6,7 @@ import {
   Edit3,
   Eye,
   FileCheck2,
+  FileText,
   ImagePlus,
   Loader2,
   LogIn,
@@ -18,7 +19,7 @@ import {
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type { DifficultyLevel, MockTest, OcrDraftQuestion, TestAttempt } from '../types/exam';
-import { processImageFile, type CompressedImage } from '../lib/imageUtils';
+import { processQuestionFile, type CompressedImage } from '../lib/imageUtils';
 import {
   deleteMockTest,
   getTestAnswerKeyAdmin,
@@ -39,6 +40,7 @@ interface AdminStudioViewProps {
 
 type AdminSubTab = 'ocr' | 'manage' | 'analytics';
 const OPTION_LETTERS = ['A', 'B', 'C', 'D'] as const;
+const PDF_MAX_QUESTIONS = 25;
 
 export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
   user,
@@ -75,6 +77,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
   const [shuffleQuestions, setShuffleQuestions] = useState(false);
   const [shuffleOptions, setShuffleOptions] = useState(false);
   const [draftQuestions, setDraftQuestions] = useState<OcrDraftQuestion[]>([]);
+  const [isPdfSource, setIsPdfSource] = useState(false);
   const [savingStatus, setSavingStatus] = useState<'draft' | 'published' | null>(null);
 
   // Manage & Analytics states
@@ -97,6 +100,12 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
   const keyInputRef = useRef<HTMLInputElement>(null);
   const editorKeyInputRef = useRef<HTMLInputElement>(null);
 
+  const hasPdfQueued = useMemo(
+    () => paperImages.some((f) => f.mimeType === 'application/pdf' || f.isPdf),
+    [paperImages],
+  );
+  const pdfLimitActive = isPdfSource || hasPdfQueued;
+
   const unassignedAnswerCount = useMemo(
     () => draftQuestions.filter((q) => q.correctIndex < 0 || q.correctIndex > 3).length,
     [draftQuestions],
@@ -109,11 +118,11 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
       const processed = await Promise.all(
         Array.from(files)
           .slice(0, 10 - paperImages.length)
-          .map((f) => processImageFile(f)),
+          .map((f) => processQuestionFile(f)),
       );
       setPaperImages((prev) => [...prev, ...processed]);
     } catch (err) {
-      setOcrError(err instanceof Error ? err.message : 'Failed to process image file.');
+      setOcrError(err instanceof Error ? err.message : 'Failed to process uploaded file.');
     }
   };
 
@@ -124,17 +133,17 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
       const processed = await Promise.all(
         Array.from(files)
           .slice(0, 6 - answerKeyImages.length)
-          .map((f) => processImageFile(f)),
+          .map((f) => processQuestionFile(f)),
       );
       setAnswerKeyImages((prev) => [...prev, ...processed]);
     } catch (err) {
-      setOcrError(err instanceof Error ? err.message : 'Failed to process answer key image.');
+      setOcrError(err instanceof Error ? err.message : 'Failed to process answer key file.');
     }
   };
 
   const handleRunOcr = async () => {
     if (paperImages.length === 0) {
-      setOcrError('Please upload at least one question paper image first.');
+      setOcrError('Please upload at least one question paper image or chapter PDF first.');
       return;
     }
     setOcrLoading(true);
@@ -169,7 +178,8 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
         throw new Error(data.error || 'OCR extraction failed.');
       }
 
-      const extracted: OcrDraftQuestion[] = (data.questions || []).map(
+      const usedPdf = hasPdfQueued || Boolean(data.pdfCapped);
+      const rawExtracted: OcrDraftQuestion[] = (data.questions || []).map(
         (
           q: {
             number?: number;
@@ -185,7 +195,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
           const opts = Array.isArray(q.options) ? q.options : [];
           return {
             id: `q_${idx + 1}_${Date.now().toString(36).slice(-4)}`,
-            number: q.number || idx + 1,
+            number: idx + 1,
             text: q.text || '',
             options: [
               opts[0] || 'Option A',
@@ -202,11 +212,16 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
         },
       );
 
+      const extracted = usedPdf ? rawExtracted.slice(0, PDF_MAX_QUESTIONS) : rawExtracted;
+
       setTitle((prev) => prev || data.suggestedTitle || 'Digitized Mock Test');
       setSubject((prev) => prev || data.suggestedSubject || 'General');
+      setIsPdfSource(usedPdf);
       setDraftQuestions(extracted);
       setStatusNotice(
-        `Extracted ${extracted.length} MCQ questions via OCR. Review questions and verify the answer key below before publishing.`,
+        usedPdf
+          ? `Prepared ${extracted.length} MCQ question(s) from your PDF (strictly capped at ${PDF_MAX_QUESTIONS} questions maximum). Review questions and verify the answer key below before publishing.`
+          : `Extracted ${extracted.length} MCQ questions via OCR. Review questions and verify the answer key below before publishing.`,
       );
     } catch (err) {
       setOcrError(err instanceof Error ? err.message : 'OCR request failed.');
@@ -224,7 +239,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
       const processed = await Promise.all(
         Array.from(files)
           .slice(0, 6)
-          .map((f) => processImageFile(f)),
+          .map((f) => processQuestionFile(f)),
       );
       const savedBase =
         typeof window !== 'undefined'
@@ -286,6 +301,10 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
   };
 
   const handleAddBlankQuestion = () => {
+    if (pdfLimitActive && draftQuestions.length >= PDF_MAX_QUESTIONS) {
+      setOcrError(`PDF test sheets are limited to ${PDF_MAX_QUESTIONS} questions maximum.`);
+      return;
+    }
     const nextNum = draftQuestions.length + 1;
     setDraftQuestions((prev) => [
       ...prev,
@@ -321,13 +340,21 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
       setOcrError('Please extract or add at least 1 question before saving.');
       return;
     }
+    if (pdfLimitActive && draftQuestions.length > PDF_MAX_QUESTIONS) {
+      setOcrError(`PDF test sheets cannot contain more than ${PDF_MAX_QUESTIONS} questions.`);
+      return;
+    }
+    const questionsToSave = pdfLimitActive
+      ? draftQuestions.slice(0, PDF_MAX_QUESTIONS)
+      : draftQuestions;
+
     if (targetStatus === 'published' && unassignedAnswerCount > 0) {
       setOcrError(
         `Please select a correct answer (A, B, C, or D) for all ${unassignedAnswerCount} remaining question(s) before publishing.`,
       );
       return;
     }
-    const emptyStem = draftQuestions.find((q) => q.text.trim().length === 0);
+    const emptyStem = questionsToSave.find((q) => q.text.trim().length === 0);
     if (emptyStem) {
       setOcrError(`Question #${emptyStem.number} has empty text.`);
       return;
@@ -347,7 +374,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
         shuffleQuestions,
         shuffleOptions,
         status: targetStatus,
-        draftQuestions,
+        draftQuestions: questionsToSave,
       });
 
       setStatusNotice(
@@ -356,6 +383,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
           : 'Mock test saved as draft.',
       );
       setEditingTestId(undefined);
+      setIsPdfSource(false);
       setPaperImages([]);
       setAnswerKeyImages([]);
       setDraftQuestions([]);
@@ -379,6 +407,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
   const handleLoadTestForEdit = async (test: MockTest) => {
     setOcrError(null);
     setStatusNotice(null);
+    setIsPdfSource(false);
     const keyEntries = await getTestAnswerKeyAdmin(test.id);
     const keyMap = new Map(keyEntries.map((k) => [k.questionId, k]));
 
@@ -511,18 +540,18 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
   if (!user) {
     return (
       <div className="max-w-xl mx-auto px-4 py-12">
-        <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center">
-          <UploadCloud className="w-10 h-10 text-blue-600 mx-auto mb-3" />
-          <h1 className="font-display text-xl font-bold text-slate-900">
+        <div className="bg-[var(--el-panel)] border border-[var(--el-border)] rounded-2xl p-8 text-center shadow-xl dark:shadow-2xl">
+          <UploadCloud className="w-10 h-10 text-[var(--el-accent-text)] mx-auto mb-3" />
+          <h1 className="font-display text-xl font-bold tracking-tight text-[var(--el-text)]">
             Admin Studio Sign In
           </h1>
-          <p className="mt-2 text-sm text-slate-600 leading-relaxed">
+          <p className="mt-2 text-sm text-[var(--el-text-sec)] leading-relaxed">
             Sign in with your authorized administrator account to upload question paper images, run OCR digitization, set answer keys, and inspect student analytics.
           </p>
           <button
             type="button"
             onClick={onSignIn}
-            className="mt-6 min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium cursor-pointer"
+            className="mt-6 min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#7D70F8] to-[#685AE8] hover:brightness-110 text-white text-sm font-semibold transition-all cursor-pointer shadow-lg shadow-[#685AE8]/20"
           >
             <LogIn className="w-4 h-4" />
             <span>Sign In or Sign Up</span>
@@ -535,13 +564,13 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
   if (!isAdmin) {
     return (
       <div className="max-w-xl mx-auto px-4 py-12">
-        <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center">
-          <ShieldAlert className="w-10 h-10 text-amber-600 mx-auto mb-3" />
-          <h1 className="font-display text-xl font-bold text-slate-900">
+        <div className="bg-[var(--el-panel)] border border-[var(--el-border)] rounded-2xl p-8 text-center shadow-xl dark:shadow-2xl">
+          <ShieldAlert className="w-10 h-10 text-amber-600 dark:text-amber-400 mx-auto mb-3" />
+          <h1 className="font-display text-xl font-bold tracking-tight text-[var(--el-text)]">
             Administrator Access Required
           </h1>
-          <p className="mt-2 text-sm text-slate-600 leading-relaxed">
-            You are signed in as <span className="font-medium text-slate-900">{user.email}</span>, which has student permissions. Please sign in with the authorized admin account to upload question papers and manage answer keys.
+          <p className="mt-2 text-sm text-[var(--el-text-sec)] leading-relaxed">
+            You are signed in as <span className="font-medium text-[var(--el-text)]">{user.email}</span>, which has student permissions. Please sign in with the authorized admin account to upload question papers and manage answer keys.
           </p>
         </div>
       </div>
@@ -551,22 +580,27 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 md:py-10 space-y-6">
       {/* Header & Sub-Navigation */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900">
+          <p className="text-xs font-semibold text-[var(--el-accent-text)] tracking-tight mb-1">
+            Instructor Workspace
+          </p>
+          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[var(--el-text)]">
             Admin OCR Studio
           </h1>
-          <p className="text-sm text-slate-600 mt-1">
-            Upload question paper and answer key images to auto-generate mobile-ready MCQ mock tests.
+          <p className="text-sm text-[var(--el-text-sec)] mt-1">
+            Upload question paper, full chapter PDFs, and answer key images to auto-generate mobile-ready MCQ mock tests.
           </p>
         </div>
 
-        <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl self-start sm:self-auto max-w-full overflow-x-auto">
+        <div className="inline-flex items-center gap-1 p-1 bg-[var(--el-subtle)] border border-[var(--el-border)] rounded-xl self-start sm:self-auto max-w-full overflow-x-auto">
           <button
             type="button"
             onClick={() => setSubTab('ocr')}
-            className={`min-h-[44px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-              subTab === 'ocr' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+            className={`min-h-[44px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+              subTab === 'ocr'
+                ? 'bg-gradient-to-r from-[#7D70F8] to-[#685AE8] text-white shadow-md shadow-[#685AE8]/20 font-semibold'
+                : 'text-[var(--el-text-sec)] hover:text-[var(--el-text)] hover:bg-[var(--el-subtle-hover)]'
             }`}
           >
             {editingTestId ? 'Edit Test' : 'OCR Uploader'}
@@ -574,8 +608,10 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
           <button
             type="button"
             onClick={() => setSubTab('manage')}
-            className={`min-h-[44px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 tabular-nums transition-colors cursor-pointer ${
-              subTab === 'manage' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+            className={`min-h-[44px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 tabular-nums transition-all cursor-pointer ${
+              subTab === 'manage'
+                ? 'bg-gradient-to-r from-[#7D70F8] to-[#685AE8] text-white shadow-md shadow-[#685AE8]/20 font-semibold'
+                : 'text-[var(--el-text-sec)] hover:text-[var(--el-text)] hover:bg-[var(--el-subtle-hover)]'
             }`}
           >
             Manage Tests ({adminTests.length})
@@ -583,8 +619,10 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
           <button
             type="button"
             onClick={() => setSubTab('analytics')}
-            className={`min-h-[44px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 tabular-nums transition-colors cursor-pointer ${
-              subTab === 'analytics' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+            className={`min-h-[44px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 tabular-nums transition-all cursor-pointer ${
+              subTab === 'analytics'
+                ? 'bg-gradient-to-r from-[#7D70F8] to-[#685AE8] text-white shadow-md shadow-[#685AE8]/20 font-semibold'
+                : 'text-[var(--el-text-sec)] hover:text-[var(--el-text)] hover:bg-[var(--el-subtle-hover)]'
             }`}
           >
             Student Analytics ({allAttempts.length})
@@ -594,11 +632,11 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
 
       {/* Feedback Banners */}
       {ocrError && (
-        <div className="p-4 rounded-xl bg-red-50 border border-red-200 space-y-3 text-sm text-red-800">
+        <div className="p-4 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-500/35 space-y-3 text-sm text-rose-800 dark:text-rose-200">
           <div className="flex items-start gap-3">
-            <AlertCircle className="w-5 h-5 shrink-0 mt-0.5 text-red-600" />
+            <AlertCircle className="w-5 h-5 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
             <div className="flex-1">{ocrError}</div>
-            <button type="button" onClick={() => setOcrError(null)} className="text-red-500 hover:text-red-800 cursor-pointer">
+            <button type="button" onClick={() => setOcrError(null)} className="text-rose-600 dark:text-rose-400 hover:text-rose-800 dark:hover:text-rose-200 cursor-pointer">
               <X className="w-4 h-4" />
             </button>
           </div>
@@ -609,7 +647,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                 value={backendUrlInput}
                 onChange={(e) => setBackendUrlInput(e.target.value)}
                 placeholder="https://your-examlens-server.onrender.com"
-                className="flex-1 min-w-[220px] min-h-[40px] px-3 py-1.5 bg-white border border-red-200 rounded-lg text-xs font-mono text-slate-900"
+                className="flex-1 min-w-[220px] min-h-[40px] px-3 py-1.5 bg-[var(--el-input)] border border-rose-400/50 dark:border-rose-500/35 rounded-lg text-xs font-mono text-[var(--el-text)] placeholder:text-[var(--el-text-muted)]"
               />
               <button
                 type="button"
@@ -629,7 +667,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                       : 'Cleared custom OCR backend URL.',
                   );
                 }}
-                className="min-h-[40px] px-3.5 py-1.5 rounded-lg bg-red-800 hover:bg-red-900 text-white text-xs font-semibold cursor-pointer"
+                className="min-h-[40px] px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold cursor-pointer"
               >
                 Save OCR Server URL
               </button>
@@ -639,10 +677,10 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
       )}
 
       {statusNotice && (
-        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 flex items-start gap-3 text-sm text-emerald-900">
-          <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5 text-emerald-600" />
+        <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/45 border border-emerald-300 dark:border-emerald-500/35 flex items-start gap-3 text-sm text-emerald-800 dark:text-emerald-200">
+          <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
           <div className="flex-1">{statusNotice}</div>
-          <button type="button" onClick={() => setStatusNotice(null)} className="text-emerald-600 hover:text-emerald-900 cursor-pointer">
+          <button type="button" onClick={() => setStatusNotice(null)} className="text-emerald-600 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-200 cursor-pointer">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -652,70 +690,70 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
       {subTab === 'ocr' && (
         <div className="space-y-6">
           {/* Always-visible Test Settings Panel */}
-          <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-7 space-y-5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+          <section className="bg-[var(--el-panel)] border border-[var(--el-border)] rounded-2xl p-5 sm:p-7 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[var(--el-border)]">
               <div>
-                <h2 className="font-display text-lg font-semibold text-slate-900">
+                <h2 className="font-display text-lg font-semibold tracking-tight text-[var(--el-text)]">
                   01. Test Settings (Time, Marking, Negative Marking &amp; Rules)
                 </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <p className="text-xs text-[var(--el-text-sec)] mt-0.5">
                   Configure exam timer, positive/negative marking, passing score, and shuffling before or after scanning papers.
                 </p>
               </div>
-              <div className="text-xs font-mono text-slate-700 bg-slate-100 px-3 py-1.5 rounded-lg tabular-nums shrink-0">
+              <div className="text-xs font-mono text-[var(--el-text-sec)] bg-[var(--el-input)] border border-[var(--el-border-input)] px-3 py-1.5 rounded-lg tabular-nums shrink-0">
                 {durationMinutes} min · +{marksPerQuestion} / -{negativeMarks} · Pass ≥ {passingScorePercent}%
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="sm:col-span-2">
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">Test Title</label>
+                <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1.5">Test Title</label>
                 <input
                   type="text"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="e.g. Physics Mechanics Mock Test 1"
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 text-base sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[var(--el-border-input)] bg-[var(--el-input)] text-base sm:text-sm text-[var(--el-text)] placeholder:text-[var(--el-text-muted)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6] focus:border-transparent"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">Subject</label>
+                <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1.5">Subject</label>
                 <input
                   type="text"
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
                   placeholder="e.g. Physics"
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 text-base sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[var(--el-border-input)] bg-[var(--el-input)] text-base sm:text-sm text-[var(--el-text)] placeholder:text-[var(--el-text-muted)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6] focus:border-transparent"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">Passing Score (%)</label>
+                <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1.5">Passing Score (%)</label>
                 <input
                   type="number"
                   min={0}
                   max={100}
                   value={passingScorePercent}
                   onChange={(e) => setPassingScorePercent(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 font-mono text-base sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[var(--el-border-input)] bg-[var(--el-input)] font-mono text-base sm:text-sm text-[var(--el-text)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6] focus:border-transparent"
                 />
               </div>
 
               <div className="sm:col-span-2 lg:col-span-4">
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">Description / Exam Instructions</label>
+                <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1.5">Description / Exam Instructions</label>
                 <input
                   type="text"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder="Topics covered or instructions shown to students"
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 text-base sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[var(--el-border-input)] bg-[var(--el-input)] text-base sm:text-sm text-[var(--el-text)] placeholder:text-[var(--el-text-muted)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6] focus:border-transparent"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1">
               {/* Time Limit */}
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
-                <label className="block text-xs font-semibold text-slate-800">
+              <div className="p-4 rounded-xl bg-[var(--el-card)] border border-[var(--el-border-card)] space-y-2.5">
+                <label className="block text-xs font-semibold text-[var(--el-text)]">
                   Time Limit (Minutes)
                 </label>
                 <input
@@ -724,7 +762,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                   max={300}
                   value={durationMinutes}
                   onChange={(e) => setDurationMinutes(Math.max(1, Math.min(300, Number(e.target.value) || 30)))}
-                  className="w-full min-h-[42px] px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-mono text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className="w-full min-h-[42px] px-3 py-1.5 rounded-lg border border-[var(--el-border-input)] bg-[var(--el-input)] font-mono text-base sm:text-sm text-[var(--el-text)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
                 />
                 <div className="flex flex-wrap gap-1.5">
                   {[15, 30, 45, 60, 90, 120].map((mins) => (
@@ -732,10 +770,10 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                       key={mins}
                       type="button"
                       onClick={() => setDurationMinutes(mins)}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-mono border cursor-pointer ${
+                      className={`px-2.5 py-1 rounded-lg text-xs font-mono border transition-colors cursor-pointer ${
                         durationMinutes === mins
-                          ? 'bg-blue-600 border-blue-600 text-white font-semibold'
-                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                          ? 'bg-gradient-to-r from-[#7D70F8] to-[#685AE8] border-transparent text-white font-semibold'
+                          : 'bg-[var(--el-subtle)] border-[var(--el-border-input)] text-[var(--el-text-sec)] hover:text-[var(--el-text)] hover:border-[var(--el-active-border)]'
                       }`}
                     >
                       {mins}m
@@ -745,16 +783,16 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
               </div>
 
               {/* Positive Marks */}
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+              <div className="p-4 rounded-xl bg-[var(--el-card)] border border-[var(--el-border-card)] space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <label className="block text-xs font-semibold text-slate-800">
+                  <label className="block text-xs font-semibold text-[var(--el-text)]">
                     Marks / Correct Answer
                   </label>
                   {draftQuestions.length > 0 && (
                     <button
                       type="button"
                       onClick={() => handleApplyMarksToAllQuestions()}
-                      className="text-[11px] font-medium text-blue-700 hover:underline cursor-pointer"
+                      className="text-[11px] font-medium text-[var(--el-accent-text)] hover:underline cursor-pointer"
                     >
                       Apply to all Qs
                     </button>
@@ -766,7 +804,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                   max={100}
                   value={marksPerQuestion}
                   onChange={(e) => setMarksPerQuestion(Math.max(1, Math.min(100, Number(e.target.value) || 1)))}
-                  className="w-full min-h-[42px] px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-mono text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className="w-full min-h-[42px] px-3 py-1.5 rounded-lg border border-[var(--el-border-input)] bg-[var(--el-input)] font-mono text-base sm:text-sm text-[var(--el-text)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
                 />
                 <div className="flex flex-wrap gap-1.5">
                   {[1, 2, 4, 5].map((m) => (
@@ -774,10 +812,10 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                       key={m}
                       type="button"
                       onClick={() => setMarksPerQuestion(m)}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-mono border cursor-pointer ${
+                      className={`px-2.5 py-1 rounded-lg text-xs font-mono border transition-colors cursor-pointer ${
                         marksPerQuestion === m
-                          ? 'bg-blue-600 border-blue-600 text-white font-semibold'
-                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                          ? 'bg-gradient-to-r from-[#7D70F8] to-[#685AE8] border-transparent text-white font-semibold'
+                          : 'bg-[var(--el-subtle)] border-[var(--el-border-input)] text-[var(--el-text-sec)] hover:text-[var(--el-text)] hover:border-[var(--el-active-border)]'
                       }`}
                     >
                       +{m}
@@ -787,8 +825,8 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
               </div>
 
               {/* Negative Marking */}
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
-                <label className="block text-xs font-semibold text-slate-800">
+              <div className="p-4 rounded-xl bg-[var(--el-card)] border border-[var(--el-border-card)] space-y-2.5">
+                <label className="block text-xs font-semibold text-[var(--el-text)]">
                   Negative Marks / Wrong Answer
                 </label>
                 <input
@@ -798,7 +836,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                   step="0.25"
                   value={negativeMarks}
                   onChange={(e) => setNegativeMarks(Math.max(0, Math.min(50, Number(e.target.value) || 0)))}
-                  className="w-full min-h-[42px] px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-mono text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className="w-full min-h-[42px] px-3 py-1.5 rounded-lg border border-[var(--el-border-input)] bg-[var(--el-input)] font-mono text-base sm:text-sm text-[var(--el-text)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
                 />
                 <div className="flex flex-wrap gap-1.5">
                   {[0, 0.25, 0.33, 0.5, 1, 2].map((neg) => (
@@ -806,10 +844,10 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                       key={neg}
                       type="button"
                       onClick={() => setNegativeMarks(neg)}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-mono border cursor-pointer ${
+                      className={`px-2.5 py-1 rounded-lg text-xs font-mono border transition-colors cursor-pointer ${
                         negativeMarks === neg
-                          ? 'bg-blue-600 border-blue-600 text-white font-semibold'
-                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                          ? 'bg-gradient-to-r from-[#7D70F8] to-[#685AE8] border-transparent text-white font-semibold'
+                          : 'bg-[var(--el-subtle)] border-[var(--el-border-input)] text-[var(--el-text-sec)] hover:text-[var(--el-text)] hover:border-[var(--el-active-border)]'
                       }`}
                     >
                       {neg === 0 ? 'None' : `-${neg}`}
@@ -821,22 +859,22 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
 
             {/* Shuffling Toggles */}
             <div className="flex flex-wrap items-center gap-6 pt-1">
-              <label className="inline-flex items-center gap-2.5 text-xs sm:text-sm text-slate-700 cursor-pointer select-none">
+              <label className="inline-flex items-center gap-2.5 text-xs sm:text-sm text-[var(--el-text-sec)] cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={shuffleQuestions}
                   onChange={(e) => setShuffleQuestions(e.target.checked)}
-                  className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                  className="w-4 h-4 rounded border-[var(--el-border-input)] bg-[var(--el-input)] text-[#7B6EF6] focus:ring-[#7B6EF6]"
                 />
                 <span>Shuffle question order for each student</span>
               </label>
 
-              <label className="inline-flex items-center gap-2.5 text-xs sm:text-sm text-slate-700 cursor-pointer select-none">
+              <label className="inline-flex items-center gap-2.5 text-xs sm:text-sm text-[var(--el-text-sec)] cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={shuffleOptions}
                   onChange={(e) => setShuffleOptions(e.target.checked)}
-                  className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                  className="w-4 h-4 rounded border-[var(--el-border-input)] bg-[var(--el-input)] text-[#7B6EF6] focus:ring-[#7B6EF6]"
                 />
                 <span>Shuffle A/B/C/D options per question</span>
               </label>
@@ -844,20 +882,21 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
           </section>
 
           {/* Upload Panel */}
-          <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-7 space-y-6">
+          <section className="bg-[var(--el-panel)] border border-[var(--el-border)] rounded-2xl p-5 sm:p-7 space-y-6">
             <div className="flex items-center justify-between gap-4 flex-wrap">
               <div>
-                <h2 className="font-display text-lg font-semibold text-slate-900">
-                  02. Upload Question Paper &amp; Answer Key Images
+                <h2 className="font-display text-lg font-semibold tracking-tight text-[var(--el-text)]">
+                  02. Upload Question Paper, Chapter PDF &amp; Answer Key
                 </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Upload photos or screenshots of printed/handwritten MCQ pages. OCR converts them into structured digital questions.
+                <p className="text-xs text-[var(--el-text-sec)] mt-0.5">
+                  Upload photos/screenshots of MCQ papers or a full chapter PDF (up to 20 MB). PDF uploads generate or extract at most {PDF_MAX_QUESTIONS} questions.
                 </p>
               </div>
               <button
                 type="button"
+                disabled={pdfLimitActive && draftQuestions.length >= PDF_MAX_QUESTIONS}
                 onClick={handleAddBlankQuestion}
-                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer"
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--el-border-input)] bg-[var(--el-subtle)] hover:bg-[var(--el-subtle-hover)] disabled:opacity-50 text-xs font-medium text-[var(--el-text)] cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 <span>Add Question Manually</span>
@@ -865,40 +904,60 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              {/* Question Paper Dropzone */}
-              <div className="border border-dashed border-slate-300 rounded-2xl p-5 bg-slate-50/70 flex flex-col justify-between">
+              {/* Question Paper / Chapter PDF Dropzone */}
+              <div className="border border-dashed border-[var(--el-border-input)] rounded-2xl p-5 bg-[var(--el-card)] flex flex-col justify-between">
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-3">
-                    <span className="text-sm font-semibold text-slate-900">
-                      Question Paper Pages (Required for OCR)
+                    <span className="text-sm font-semibold text-[var(--el-text)]">
+                      Question Paper Images or Chapter PDF
                     </span>
-                    <span className="text-xs font-mono text-slate-500 tabular-nums">
+                    <span className="text-xs font-mono text-[var(--el-text-muted)] tabular-nums">
                       {paperImages.length}/10
                     </span>
                   </div>
 
                   {paperImages.length > 0 && (
                     <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5 mb-4">
-                      {paperImages.map((img, idx) => (
-                        <div key={img.id} className="relative group rounded-xl overflow-hidden border border-slate-200 bg-white aspect-[3/4]">
-                          <img
-                            src={img.previewUrl}
-                            alt={`Question page ${idx + 1}`}
-                            className="w-full h-full object-cover"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setPaperImages((prev) => prev.filter((p) => p.id !== img.id))}
-                            aria-label={`Remove page ${idx + 1}`}
-                            className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-slate-900/80 text-white flex items-center justify-center cursor-pointer"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                          <span className="absolute bottom-1 left-1.5 px-1.5 py-0.5 rounded bg-slate-900/75 text-[10px] font-mono text-white">
-                            P{idx + 1}
-                          </span>
-                        </div>
-                      ))}
+                      {paperImages.map((img, idx) => {
+                        const isPdfFile = img.mimeType === 'application/pdf' || img.isPdf;
+                        return (
+                          <div key={img.id} className="relative group rounded-xl overflow-hidden border border-[var(--el-border-card)] bg-[var(--el-panel)] aspect-[3/4]">
+                            {isPdfFile ? (
+                              <div className="w-full h-full p-2.5 flex flex-col items-center justify-center text-center bg-[var(--el-active-bg)]">
+                                <FileText className="w-7 h-7 text-[var(--el-accent-text)] mb-1.5 shrink-0" />
+                                <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--el-accent-text)]">
+                                  PDF
+                                </span>
+                                <span className="mt-1 text-[11px] font-medium text-[var(--el-text)] line-clamp-2 break-all leading-tight">
+                                  {img.name}
+                                </span>
+                                {img.sizeLabel && (
+                                  <span className="mt-1 font-mono text-[10px] text-[var(--el-text-muted)] tabular-nums">
+                                    {img.sizeLabel}
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <img
+                                src={img.previewUrl}
+                                alt={`Question page ${idx + 1}`}
+                                className="w-full h-full object-cover"
+                              />
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setPaperImages((prev) => prev.filter((p) => p.id !== img.id))}
+                              aria-label={`Remove file ${idx + 1}`}
+                              className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/80 text-white flex items-center justify-center cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                            <span className="absolute bottom-1 left-1.5 px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-mono text-white">
+                              {isPdfFile ? `PDF ${idx + 1}` : `P${idx + 1}`}
+                            </span>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -907,7 +966,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                   <input
                     ref={paperInputRef}
                     type="file"
-                    accept="image/*"
+                    accept="image/*,application/pdf,.pdf"
                     multiple
                     onChange={(e) => {
                       void handlePaperFilesSelected(e.target.files);
@@ -918,48 +977,68 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                   <button
                     type="button"
                     onClick={() => paperInputRef.current?.click()}
-                    className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-medium text-slate-800 transition-colors cursor-pointer"
+                    className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-[var(--el-border-input)] bg-[var(--el-subtle)] hover:bg-[var(--el-subtle-hover)] text-sm font-medium text-[var(--el-text)] transition-colors cursor-pointer"
                   >
-                    <ImagePlus className="w-4 h-4 text-blue-600" />
-                    <span>Select or Capture Question Paper Image(s)</span>
+                    <ImagePlus className="w-4 h-4 text-[var(--el-accent-text)]" />
+                    <span>Select Image(s) or Chapter PDF</span>
                   </button>
                 </div>
               </div>
 
-              {/* Answer Key Image Dropzone */}
-              <div className="border border-dashed border-slate-300 rounded-2xl p-5 bg-slate-50/70 flex flex-col justify-between">
+              {/* Answer Key Dropzone */}
+              <div className="border border-dashed border-[var(--el-border-input)] rounded-2xl p-5 bg-[var(--el-card)] flex flex-col justify-between">
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-3">
-                    <span className="text-sm font-semibold text-slate-900">
-                      Answer Key Image(s) (Optional)
+                    <span className="text-sm font-semibold text-[var(--el-text)]">
+                      Answer Key Image(s) or PDF (Optional)
                     </span>
-                    <span className="text-xs font-mono text-slate-500 tabular-nums">
+                    <span className="text-xs font-mono text-[var(--el-text-muted)] tabular-nums">
                       {answerKeyImages.length}/6
                     </span>
                   </div>
-                  <p className="text-xs text-slate-500 mb-3 leading-relaxed">
-                    Upload a photo of your answer key sheet so OCR matches every answer automatically, or select answers directly in the editor below.
+                  <p className="text-xs text-[var(--el-text-sec)] mb-3 leading-relaxed">
+                    Upload an answer key sheet if available. For full chapter PDFs, ExamLens automatically computes verified answers for every MCQ.
                   </p>
 
                   {answerKeyImages.length > 0 && (
                     <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5 mb-4">
-                      {answerKeyImages.map((img, idx) => (
-                        <div key={img.id} className="relative rounded-xl overflow-hidden border border-slate-200 bg-white aspect-[3/4]">
-                          <img
-                            src={img.previewUrl}
-                            alt={`Answer key ${idx + 1}`}
-                            className="w-full h-full object-cover"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setAnswerKeyImages((prev) => prev.filter((p) => p.id !== img.id))}
-                            aria-label={`Remove answer key ${idx + 1}`}
-                            className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-slate-900/80 text-white flex items-center justify-center cursor-pointer"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      ))}
+                      {answerKeyImages.map((img, idx) => {
+                        const isPdfFile = img.mimeType === 'application/pdf' || img.isPdf;
+                        return (
+                          <div key={img.id} className="relative rounded-xl overflow-hidden border border-[var(--el-border-card)] bg-[var(--el-panel)] aspect-[3/4]">
+                            {isPdfFile ? (
+                              <div className="w-full h-full p-2.5 flex flex-col items-center justify-center text-center bg-emerald-500/12">
+                                <FileText className="w-7 h-7 text-emerald-600 dark:text-emerald-400 mb-1.5 shrink-0" />
+                                <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                                  KEY PDF
+                                </span>
+                                <span className="mt-1 text-[11px] font-medium text-[var(--el-text)] line-clamp-2 break-all leading-tight">
+                                  {img.name}
+                                </span>
+                                {img.sizeLabel && (
+                                  <span className="mt-1 font-mono text-[10px] text-[var(--el-text-muted)] tabular-nums">
+                                    {img.sizeLabel}
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <img
+                                src={img.previewUrl}
+                                alt={`Answer key ${idx + 1}`}
+                                className="w-full h-full object-cover"
+                              />
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setAnswerKeyImages((prev) => prev.filter((p) => p.id !== img.id))}
+                              aria-label={`Remove answer key ${idx + 1}`}
+                              className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/80 text-white flex items-center justify-center cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -968,7 +1047,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                   <input
                     ref={keyInputRef}
                     type="file"
-                    accept="image/*"
+                    accept="image/*,application/pdf,.pdf"
                     multiple
                     onChange={(e) => {
                       void handleKeyFilesSelected(e.target.files);
@@ -979,34 +1058,36 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                   <button
                     type="button"
                     onClick={() => keyInputRef.current?.click()}
-                    className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-medium text-slate-800 transition-colors cursor-pointer"
+                    className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-[var(--el-border-input)] bg-[var(--el-subtle)] hover:bg-[var(--el-subtle-hover)] text-sm font-medium text-[var(--el-text)] transition-colors cursor-pointer"
                   >
-                    <FileCheck2 className="w-4 h-4 text-emerald-600" />
-                    <span>Select Answer Key Image(s)</span>
+                    <FileCheck2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    <span>Select Answer Key Image(s) or PDF</span>
                   </button>
                 </div>
               </div>
             </div>
 
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 pt-2">
-              <div className="text-xs text-slate-500">
-                Supports printed papers, exam screenshots, and clear handwritten sheets.
+              <div className="text-xs text-[var(--el-text-sec)]">
+                {hasPdfQueued
+                  ? `Chapter / Question PDF queued: test sheet will contain at most ${PDF_MAX_QUESTIONS} questions.`
+                  : 'Supports printed papers, exam screenshots, handwritten sheets, and chapter PDFs (max 25 questions).'}
               </div>
               <button
                 type="button"
                 disabled={ocrLoading || paperImages.length === 0}
                 onClick={handleRunOcr}
-                className="min-h-[48px] inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-semibold transition-colors cursor-pointer"
+                className="min-h-[48px] inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-[#7D70F8] to-[#685AE8] hover:from-[#8C80FF] hover:to-[#7668F5] disabled:opacity-50 text-white text-sm font-semibold transition-all cursor-pointer"
               >
                 {ocrLoading ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Converting Paper via OCR...</span>
+                    <span>{hasPdfQueued ? 'Generating Quiz from PDF (Max 25 Qs)...' : 'Converting Paper via OCR...'}</span>
                   </>
                 ) : (
                   <>
                     <UploadCloud className="w-4 h-4" />
-                    <span>Convert Paper to Digital Quiz</span>
+                    <span>{hasPdfQueued ? 'Generate Quiz from PDF (Max 25 Qs)' : 'Convert Paper to Digital Quiz'}</span>
                   </>
                 )}
               </button>
@@ -1015,14 +1096,16 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
 
           {/* Quiz & Answer Key Editor (visible once questions exist) */}
           {draftQuestions.length > 0 && (
-            <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-7 space-y-6">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+            <section className="bg-[var(--el-panel)] border border-[var(--el-border)] rounded-2xl p-5 sm:p-7 space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[var(--el-border)]">
                 <div>
-                  <h2 className="font-display text-lg font-semibold text-slate-900">
+                  <h2 className="font-display text-lg font-semibold tracking-tight text-[var(--el-text)]">
                     03. Review Questions &amp; Verify Answer Key
                   </h2>
-                  <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                    {draftQuestions.length} Questions · Total {draftQuestions.reduce((acc, q) => acc + (Number(q.marks) || marksPerQuestion), 0)} Marks ·{' '}
+                  <p className="text-xs text-[var(--el-text-sec)] mt-0.5 tabular-nums">
+                    {draftQuestions.length} Questions
+                    {pdfLimitActive ? ` (PDF Limit: ${draftQuestions.length}/${PDF_MAX_QUESTIONS} max)` : ''} · Total{' '}
+                    {draftQuestions.reduce((acc, q) => acc + (Number(q.marks) || marksPerQuestion), 0)} Marks ·{' '}
                     {unassignedAnswerCount === 0
                       ? 'All answer keys verified'
                       : `${unassignedAnswerCount} question(s) still need a correct option selected`}
@@ -1033,7 +1116,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                   <input
                     ref={editorKeyInputRef}
                     type="file"
-                    accept="image/*"
+                    accept="image/*,application/pdf,.pdf"
                     multiple
                     onChange={(e) => void handleApplyAnswerKeyImage(e.target.files)}
                     className="hidden"
@@ -1042,12 +1125,12 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                     type="button"
                     disabled={answerOcrLoading}
                     onClick={() => editorKeyInputRef.current?.click()}
-                    className="min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-800 cursor-pointer"
+                    className="min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[var(--el-border-input)] bg-[var(--el-subtle)] hover:bg-[var(--el-subtle-hover)] text-xs font-medium text-[var(--el-text)] cursor-pointer"
                   >
                     {answerOcrLoading ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     ) : (
-                      <FileCheck2 className="w-3.5 h-3.5 text-emerald-600" />
+                      <FileCheck2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                     )}
                     <span>{answerOcrLoading ? 'Reading Answer Sheet...' : 'Scan Answer Key Sheet'}</span>
                   </button>
@@ -1062,12 +1145,14 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                     <div
                       key={q.id}
                       className={`border rounded-2xl p-4 sm:p-5 space-y-4 ${
-                        needsAnswer ? 'border-amber-300 bg-amber-50/30' : 'border-slate-200 bg-white'
+                        needsAnswer
+                          ? 'border-amber-500/45 bg-amber-500/10'
+                          : 'border-[var(--el-border-card)] bg-[var(--el-card)]'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-3 flex-wrap">
                         <div className="flex items-center gap-3 flex-wrap">
-                          <span className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+                          <span className="font-mono text-sm font-bold text-[var(--el-text)] tabular-nums">
                             Question #{qIdx + 1}
                           </span>
                           <input
@@ -1079,7 +1164,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                               )
                             }
                             placeholder="Topic"
-                            className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs text-slate-700 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                            className="px-2.5 py-1 rounded-lg border border-[var(--el-border-input)] text-base sm:text-xs text-[var(--el-text)] bg-[var(--el-input)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
                           />
                           <select
                             value={q.difficulty}
@@ -1090,7 +1175,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                                 ),
                               )
                             }
-                            className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs text-slate-700 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                            className="px-2.5 py-1 rounded-lg border border-[var(--el-border-input)] text-base sm:text-xs text-[var(--el-text)] bg-[var(--el-input)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
                           >
                             <option value="Easy">Easy</option>
                             <option value="Medium">Medium</option>
@@ -1108,7 +1193,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                             )
                           }
                           aria-label={`Delete question ${qIdx + 1}`}
-                          className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs text-red-600 hover:bg-red-50 cursor-pointer"
+                          className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs text-rose-700 dark:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                           <span>Remove</span>
@@ -1124,7 +1209,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                           )
                         }
                         placeholder="Question text..."
-                        className="w-full p-3 rounded-xl border border-slate-200 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        className="w-full p-3 rounded-xl border border-[var(--el-border-input)] bg-[var(--el-input)] text-base sm:text-sm text-[var(--el-text)] placeholder:text-[var(--el-text-muted)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
                       />
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1144,8 +1229,8 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                                 title={`Mark ${OPTION_LETTERS[oIdx]} as correct answer`}
                                 className={`min-h-[44px] min-w-[44px] rounded-xl border font-mono text-xs font-bold transition-colors shrink-0 cursor-pointer ${
                                   isCorrect
-                                    ? 'bg-emerald-600 border-emerald-600 text-white'
-                                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                                    ? 'bg-emerald-600 border-emerald-500 text-white'
+                                    : 'bg-[var(--el-input)] border-[var(--el-border-input)] text-[var(--el-text-sec)] hover:bg-[var(--el-subtle-hover)] hover:text-[var(--el-text)]'
                                 }`}
                               >
                                 {OPTION_LETTERS[oIdx]}
@@ -1164,7 +1249,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                                   )
                                 }
                                 placeholder={`Option ${OPTION_LETTERS[oIdx]}`}
-                                className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                                className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-[var(--el-border-input)] bg-[var(--el-input)] text-base sm:text-sm text-[var(--el-text)] placeholder:text-[var(--el-text-muted)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
                               />
                             </div>
                           );
@@ -1174,9 +1259,9 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                       <div className="flex flex-col sm:flex-row sm:items-center gap-3">
                         <div className="text-xs font-medium shrink-0">
                           {needsAnswer ? (
-                            <span className="text-amber-700">Tap A, B, C, or D to set correct answer</span>
+                            <span className="text-amber-700 dark:text-amber-300">Tap A, B, C, or D to set correct answer</span>
                           ) : (
-                            <span className="text-emerald-700">
+                            <span className="text-emerald-700 dark:text-emerald-400">
                               Correct Answer: Option {OPTION_LETTERS[q.correctIndex]}
                             </span>
                           )}
@@ -1192,7 +1277,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                             )
                           }
                           placeholder="Optional solution explanation shown to students after submission..."
-                          className="flex-1 min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-200 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          className="flex-1 min-h-[40px] px-3 py-1.5 rounded-xl border border-[var(--el-border-input)] bg-[var(--el-input)] text-base sm:text-xs text-[var(--el-text)] placeholder:text-[var(--el-text-muted)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
                         />
                       </div>
                     </div>
@@ -1201,14 +1286,19 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
               </div>
 
               {/* Publish Bar */}
-              <div className="pt-4 border-t border-slate-200 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+              <div className="pt-4 border-t border-[var(--el-border)] flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
                 <button
                   type="button"
+                  disabled={pdfLimitActive && draftQuestions.length >= PDF_MAX_QUESTIONS}
                   onClick={handleAddBlankQuestion}
-                  className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-medium text-slate-700 cursor-pointer"
+                  className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-[var(--el-border-input)] bg-[var(--el-subtle)] hover:bg-[var(--el-subtle-hover)] disabled:opacity-50 text-sm font-medium text-[var(--el-text)] cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
-                  <span>Add Question</span>
+                  <span>
+                    {pdfLimitActive && draftQuestions.length >= PDF_MAX_QUESTIONS
+                      ? `Max ${PDF_MAX_QUESTIONS} PDF Questions Reached`
+                      : 'Add Question'}
+                  </span>
                 </button>
 
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
@@ -1216,7 +1306,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                     type="button"
                     disabled={savingStatus !== null}
                     onClick={() => handleSaveTest('draft')}
-                    className="min-h-[44px] px-5 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-medium text-slate-800 cursor-pointer"
+                    className="min-h-[44px] px-5 py-2.5 rounded-xl border border-[var(--el-border-input)] bg-[var(--el-subtle)] hover:bg-[var(--el-subtle-hover)] text-sm font-medium text-[var(--el-text)] cursor-pointer"
                   >
                     {savingStatus === 'draft' ? 'Saving Draft...' : 'Save as Draft'}
                   </button>
@@ -1224,7 +1314,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                     type="button"
                     disabled={savingStatus !== null}
                     onClick={() => handleSaveTest('published')}
-                    className="min-h-[44px] inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer"
+                    className="min-h-[44px] inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-[#7D70F8] to-[#685AE8] hover:from-[#8C80FF] hover:to-[#7668F5] disabled:opacity-60 text-white text-sm font-semibold transition-all cursor-pointer"
                   >
                     <CheckCircle2 className="w-4 h-4" />
                     <span>{savingStatus === 'published' ? 'Publishing...' : 'Publish Mock Test'}</span>
@@ -1238,14 +1328,14 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
 
       {/* SUB-TAB 2: MANAGE TESTS */}
       {subTab === 'manage' && (
-        <section className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100">
+        <section className="bg-[var(--el-panel)] border border-[var(--el-border)] rounded-2xl divide-y divide-[var(--el-border)]">
           {adminTests.length === 0 ? (
             <div className="p-10 text-center">
-              <p className="text-sm text-slate-600">No mock tests created yet.</p>
+              <p className="text-sm text-[var(--el-text-sec)]">No mock tests created yet.</p>
               <button
                 type="button"
                 onClick={() => setSubTab('ocr')}
-                className="mt-4 min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-medium cursor-pointer"
+                className="mt-4 min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#7D70F8] to-[#685AE8] hover:from-[#8C80FF] hover:to-[#7668F5] text-white text-sm font-semibold transition-all cursor-pointer"
               >
                 <UploadCloud className="w-4 h-4" />
                 <span>Upload First Question Paper</span>
@@ -1256,8 +1346,8 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
               <div key={t.id} className="p-5 space-y-4">
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                   <div className="space-y-1">
-                    <div className="flex items-center gap-2 text-xs text-slate-500 tabular-nums flex-wrap">
-                      <span className="font-medium text-blue-700">{t.subject}</span>
+                    <div className="flex items-center gap-2 text-xs text-[var(--el-text-sec)] tabular-nums flex-wrap">
+                      <span className="font-semibold text-[var(--el-accent-text)]">{t.subject}</span>
                       <span aria-hidden="true">·</span>
                       <span>{t.questionCount} Questions</span>
                       <span aria-hidden="true">·</span>
@@ -1273,11 +1363,11 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                         </>
                       )}
                       <span aria-hidden="true">·</span>
-                      <span className={t.status === 'published' ? 'text-emerald-700 font-medium' : 'text-amber-700 font-medium'}>
+                      <span className={t.status === 'published' ? 'text-emerald-700 dark:text-emerald-400 font-medium' : 'text-amber-700 dark:text-amber-300 font-medium'}>
                         {t.status === 'published' ? 'Published' : 'Draft'}
                       </span>
                     </div>
-                    <h3 className="font-display text-lg font-semibold text-slate-900">{t.title}</h3>
+                    <h3 className="font-display text-lg font-bold tracking-tight text-[var(--el-text)]">{t.title}</h3>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
@@ -1286,8 +1376,8 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                       onClick={() => handleOpenQuickSettings(t)}
                       className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-medium cursor-pointer ${
                         quickSettingsTestId === t.id
-                          ? 'border-blue-600 bg-blue-50 text-blue-700'
-                          : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+                          ? 'border-[var(--el-active-border)] bg-[var(--el-active-bg)] text-[var(--el-active-text)]'
+                          : 'border-[var(--el-border-input)] bg-[var(--el-subtle)] hover:bg-[var(--el-subtle-hover)] text-[var(--el-text)]'
                       }`}
                     >
                       <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -1297,7 +1387,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                     <button
                       type="button"
                       onClick={() => void handleLoadTestForEdit(t)}
-                      className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer"
+                      className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--el-border-input)] bg-[var(--el-subtle)] hover:bg-[var(--el-subtle-hover)] text-xs font-medium text-[var(--el-text)] cursor-pointer"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
                       <span>Edit Questions</span>
@@ -1308,7 +1398,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                       onClick={() =>
                         void toggleTestStatus(t, t.status === 'published' ? 'draft' : 'published')
                       }
-                      className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer"
+                      className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--el-border-input)] bg-[var(--el-subtle)] hover:bg-[var(--el-subtle-hover)] text-xs font-medium text-[var(--el-text)] cursor-pointer"
                     >
                       <Eye className="w-3.5 h-3.5" />
                       <span>{t.status === 'published' ? 'Unpublish' : 'Publish'}</span>
@@ -1320,7 +1410,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                         setSelectedAnalyticsTestId(t.id);
                         setSubTab('analytics');
                       }}
-                      className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer"
+                      className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--el-border-input)] bg-[var(--el-subtle)] hover:bg-[var(--el-subtle-hover)] text-xs font-medium text-[var(--el-text)] cursor-pointer"
                     >
                       <BarChart3 className="w-3.5 h-3.5" />
                       <span>Analytics</span>
@@ -1334,14 +1424,14 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                             void deleteMockTest(t.id);
                             setConfirmDeleteId(null);
                           }}
-                          className="min-h-[40px] px-3 py-2 rounded-xl bg-red-600 text-white text-xs font-medium cursor-pointer"
+                          className="min-h-[40px] px-3 py-2 rounded-xl bg-rose-600 text-white text-xs font-medium cursor-pointer"
                         >
                           Confirm Delete
                         </button>
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteId(null)}
-                          className="min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-600 cursor-pointer"
+                          className="min-h-[40px] px-3 py-2 rounded-xl border border-[var(--el-border-input)] text-xs text-[var(--el-text-sec)] cursor-pointer"
                         >
                           Cancel
                         </button>
@@ -1350,7 +1440,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteId(t.id)}
-                        className="min-h-[40px] inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-medium text-red-600 hover:bg-red-50 cursor-pointer"
+                        className="min-h-[40px] inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-medium text-rose-700 dark:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                         <span>Delete</span>
@@ -1360,50 +1450,50 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                 </div>
 
                 {quickSettingsTestId === t.id && (
-                  <div className="p-4 sm:p-5 rounded-xl bg-slate-50 border border-slate-200 space-y-4">
+                  <div className="p-4 sm:p-5 rounded-xl bg-[var(--el-card)] border border-[var(--el-border-card)] space-y-4">
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                       <div className="sm:col-span-2">
-                        <label className="block text-xs font-medium text-slate-700 mb-1">Test Title</label>
+                        <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1">Test Title</label>
                         <input
                           type="text"
                           value={qsTitle}
                           onChange={(e) => setQsTitle(e.target.value)}
-                          className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-sm text-slate-900"
+                          className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-[var(--el-border-input)] bg-[var(--el-input)] text-base sm:text-sm text-[var(--el-text)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-slate-700 mb-1">Subject</label>
+                        <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1">Subject</label>
                         <input
                           type="text"
                           value={qsSubject}
                           onChange={(e) => setQsSubject(e.target.value)}
-                          className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-sm text-slate-900"
+                          className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-[var(--el-border-input)] bg-[var(--el-input)] text-base sm:text-sm text-[var(--el-text)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-slate-700 mb-1">Time Limit (min)</label>
+                        <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1">Time Limit (min)</label>
                         <input
                           type="number"
                           min={1}
                           max={300}
                           value={qsDuration}
                           onChange={(e) => setQsDuration(Math.max(1, Math.min(300, Number(e.target.value) || 30)))}
-                          className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-mono text-sm text-slate-900"
+                          className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-[var(--el-border-input)] bg-[var(--el-input)] font-mono text-base sm:text-sm text-[var(--el-text)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-slate-700 mb-1">Marks / Question</label>
+                        <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1">Marks / Question</label>
                         <input
                           type="number"
                           min={1}
                           max={100}
                           value={qsMarks}
                           onChange={(e) => setQsMarks(Math.max(1, Math.min(100, Number(e.target.value) || 1)))}
-                          className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-mono text-sm text-slate-900"
+                          className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-[var(--el-border-input)] bg-[var(--el-input)] font-mono text-base sm:text-sm text-[var(--el-text)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-slate-700 mb-1">Negative Marks</label>
+                        <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1">Negative Marks</label>
                         <input
                           type="number"
                           min={0}
@@ -1411,39 +1501,39 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                           step="0.25"
                           value={qsNegative}
                           onChange={(e) => setQsNegative(Math.max(0, Math.min(50, Number(e.target.value) || 0)))}
-                          className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-mono text-sm text-slate-900"
+                          className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-[var(--el-border-input)] bg-[var(--el-input)] font-mono text-base sm:text-sm text-[var(--el-text)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-slate-700 mb-1">Passing Score (%)</label>
+                        <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1">Passing Score (%)</label>
                         <input
                           type="number"
                           min={0}
                           max={100}
                           value={qsPassing}
                           onChange={(e) => setQsPassing(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
-                          className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-mono text-sm text-slate-900"
+                          className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-[var(--el-border-input)] bg-[var(--el-input)] font-mono text-base sm:text-sm text-[var(--el-text)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-slate-700 mb-1">Description</label>
+                        <label className="block text-xs font-medium text-[var(--el-text-sec)] mb-1">Description</label>
                         <input
                           type="text"
                           value={qsDescription}
                           onChange={(e) => setQsDescription(e.target.value)}
-                          className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-sm text-slate-900"
+                          className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-[var(--el-border-input)] bg-[var(--el-input)] text-base sm:text-sm text-[var(--el-text)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
                         />
                       </div>
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
-                      <div className="flex flex-wrap items-center gap-4 text-xs text-slate-700">
+                      <div className="flex flex-wrap items-center gap-4 text-xs text-[var(--el-text-sec)]">
                         <label className="inline-flex items-center gap-2 cursor-pointer">
                           <input
                             type="checkbox"
                             checked={qsShuffleQ}
                             onChange={(e) => setQsShuffleQ(e.target.checked)}
-                            className="w-4 h-4 rounded border-slate-300 text-blue-600"
+                            className="w-4 h-4 rounded border-[var(--el-border-input)] bg-[var(--el-input)] text-[#7B6EF6] focus:ring-[#7B6EF6]"
                           />
                           <span>Shuffle Questions</span>
                         </label>
@@ -1452,7 +1542,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                             type="checkbox"
                             checked={qsShuffleOpt}
                             onChange={(e) => setQsShuffleOpt(e.target.checked)}
-                            className="w-4 h-4 rounded border-slate-300 text-blue-600"
+                            className="w-4 h-4 rounded border-[var(--el-border-input)] bg-[var(--el-input)] text-[#7B6EF6] focus:ring-[#7B6EF6]"
                           />
                           <span>Shuffle Options</span>
                         </label>
@@ -1461,7 +1551,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                             type="checkbox"
                             checked={qsApplyMarksToAll}
                             onChange={(e) => setQsApplyMarksToAll(e.target.checked)}
-                            className="w-4 h-4 rounded border-slate-300 text-blue-600"
+                            className="w-4 h-4 rounded border-[var(--el-border-input)] bg-[var(--el-input)] text-[#7B6EF6] focus:ring-[#7B6EF6]"
                           />
                           <span>Update marks on all questions</span>
                         </label>
@@ -1471,7 +1561,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setQuickSettingsTestId(null)}
-                          className="min-h-[38px] px-3.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 cursor-pointer"
+                          className="min-h-[38px] px-3.5 py-1.5 rounded-lg border border-[var(--el-border-input)] bg-[var(--el-subtle)] text-xs font-medium text-[var(--el-text)] cursor-pointer"
                         >
                           Cancel
                         </button>
@@ -1479,7 +1569,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                           type="button"
                           disabled={qsSaving}
                           onClick={() => void handleSaveQuickSettings(t)}
-                          className="min-h-[38px] px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                          className="min-h-[38px] px-4 py-1.5 rounded-lg bg-gradient-to-r from-[#7D70F8] to-[#685AE8] hover:from-[#8C80FF] hover:to-[#7668F5] disabled:opacity-60 text-white text-xs font-semibold transition-all cursor-pointer"
                         >
                           {qsSaving ? 'Saving...' : 'Save Settings'}
                         </button>
@@ -1497,14 +1587,14 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
       {subTab === 'analytics' && (
         <div className="space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <h2 className="font-display text-lg font-semibold text-slate-900">
-              Class & Question Performance
+            <h2 className="font-display text-lg font-semibold tracking-tight text-[var(--el-text)]">
+              Class &amp; Question Performance
             </h2>
             <select
               value={selectedAnalyticsTestId}
               onChange={(e) => setSelectedAnalyticsTestId(e.target.value)}
               aria-label="Filter analytics by test"
-              className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="min-h-[44px] px-3.5 py-2 rounded-xl border border-[var(--el-border-input)] bg-[var(--el-input)] text-base sm:text-sm text-[var(--el-text)] focus:outline-none focus:ring-2 focus:ring-[#7B6EF6]"
             >
               <option value="all">All Mock Tests</option>
               {adminTests.map((t) => (
@@ -1515,48 +1605,48 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
             </select>
           </div>
 
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 tabular-nums">
-            <div className="bg-white border border-slate-200 rounded-2xl p-5">
-              <div className="text-xs text-slate-500">Total Submissions</div>
-              <div className="mt-2 font-mono text-2xl font-bold text-slate-900">
+          <div className="bg-[var(--el-border)] border border-[var(--el-border)] rounded-2xl overflow-hidden grid grid-cols-2 lg:grid-cols-4 gap-px tabular-nums">
+            <div className="bg-[var(--el-panel)] p-5 sm:p-6">
+              <div className="text-xs font-medium text-[var(--el-text-sec)]">Total Submissions</div>
+              <div className="mt-2 font-mono text-2xl sm:text-3xl font-bold text-[var(--el-text)]">
                 {analyticsData.filtered.length}
               </div>
             </div>
-            <div className="bg-white border border-slate-200 rounded-2xl p-5">
-              <div className="text-xs text-slate-500">Average Score</div>
-              <div className="mt-2 font-mono text-2xl font-bold text-blue-700">
+            <div className="bg-[var(--el-panel)] p-5 sm:p-6">
+              <div className="text-xs font-medium text-[var(--el-text-sec)]">Average Score</div>
+              <div className="mt-2 font-mono text-2xl sm:text-3xl font-bold text-[var(--el-accent-text)]">
                 {analyticsData.avgPct}%
               </div>
             </div>
-            <div className="bg-white border border-slate-200 rounded-2xl p-5">
-              <div className="text-xs text-slate-500">Highest Score</div>
-              <div className="mt-2 font-mono text-2xl font-bold text-emerald-700">
+            <div className="bg-[var(--el-panel)] p-5 sm:p-6">
+              <div className="text-xs font-medium text-[var(--el-text-sec)]">Highest Score</div>
+              <div className="mt-2 font-mono text-2xl sm:text-3xl font-bold text-emerald-700 dark:text-emerald-400">
                 {analyticsData.topPct}%
               </div>
             </div>
-            <div className="bg-white border border-slate-200 rounded-2xl p-5">
-              <div className="text-xs text-slate-500">Average Duration</div>
-              <div className="mt-2 font-mono text-2xl font-bold text-slate-900">
+            <div className="bg-[var(--el-panel)] p-5 sm:p-6">
+              <div className="text-xs font-medium text-[var(--el-text-sec)]">Average Duration</div>
+              <div className="mt-2 font-mono text-2xl sm:text-3xl font-bold text-[var(--el-text)]">
                 {formatDuration(analyticsData.avgTime)}
               </div>
             </div>
           </div>
 
           {analyticsData.hardestQuestions.length > 0 && (
-            <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
-              <h3 className="font-display text-base font-semibold text-slate-900">
+            <div className="bg-[var(--el-panel)] border border-[var(--el-border)] rounded-2xl p-6 space-y-4">
+              <h3 className="font-display text-base font-semibold tracking-tight text-[var(--el-text)]">
                 Most Missed Questions
               </h3>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {analyticsData.hardestQuestions.map((hq, idx) => (
-                  <div key={idx} className="p-3.5 rounded-xl border border-slate-200 flex items-center justify-between gap-4 tabular-nums">
+                  <div key={idx} className="p-3.5 rounded-xl border border-[var(--el-border-card)] bg-[var(--el-card)] flex items-center justify-between gap-4 tabular-nums">
                     <div className="min-w-0">
-                      <div className="text-xs text-slate-500 truncate">{hq.testTitle}</div>
-                      <div className="text-sm font-semibold text-slate-900">Question #{hq.qNum}</div>
+                      <div className="text-xs text-[var(--el-text-sec)] truncate">{hq.testTitle}</div>
+                      <div className="text-sm font-semibold text-[var(--el-text)]">Question #{hq.qNum}</div>
                     </div>
                     <div className="text-right shrink-0">
-                      <div className="font-mono text-sm font-bold text-red-700">{hq.missRate}% missed</div>
-                      <div className="text-[11px] text-slate-500">{hq.attempts} responses</div>
+                      <div className="font-mono text-sm font-bold text-rose-700 dark:text-rose-400">{hq.missRate}% missed</div>
+                      <div className="text-[11px] text-[var(--el-text-muted)]">{hq.attempts} responses</div>
                     </div>
                   </div>
                 ))}
@@ -1564,9 +1654,9 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
             </div>
           )}
 
-          <div className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100">
+          <div className="bg-[var(--el-panel)] border border-[var(--el-border)] rounded-2xl divide-y divide-[var(--el-border)]">
             {analyticsData.filtered.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-500">
+              <div className="p-8 text-center text-sm text-[var(--el-text-sec)]">
                 No student submissions recorded for this selection yet.
               </div>
             ) : (
@@ -1577,21 +1667,21 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                     key={att.id}
                     type="button"
                     onClick={() => onInspectAttempt(att, matchedTest)}
-                    className="w-full text-left p-4 sm:p-5 hover:bg-slate-50 transition-colors flex items-center justify-between gap-4 cursor-pointer"
+                    className="w-full text-left p-4 sm:p-5 hover:bg-[var(--el-subtle)] transition-colors flex items-center justify-between gap-4 cursor-pointer"
                   >
                     <div className="min-w-0">
-                      <div className="text-xs text-slate-500">
+                      <div className="text-xs text-[var(--el-text-sec)]">
                         {att.studentName} · {att.studentEmail} · {formatTimestamp(att.createdAt)}
                       </div>
-                      <div className="font-display text-base font-semibold text-slate-900 truncate mt-0.5">
+                      <div className="font-display text-base font-semibold text-[var(--el-text)] truncate mt-0.5">
                         {att.testTitle}
                       </div>
                     </div>
                     <div className="text-right shrink-0 tabular-nums">
-                      <div className="font-mono text-base font-bold text-slate-900">
+                      <div className="font-mono text-base font-bold text-[var(--el-text)]">
                         {att.percentage}%
                       </div>
-                      <div className="font-mono text-xs text-slate-500">
+                      <div className="font-mono text-xs text-[var(--el-text-sec)]">
                         {att.score}/{att.totalMarks} · {formatDuration(att.timeTakenSeconds)}
                       </div>
                     </div>

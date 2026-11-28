@@ -11,7 +11,7 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
-app.use(express.json({ limit: '30mb' }));
+app.use(express.json({ limit: '50mb' }));
 
 app.use((req, res, next) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -24,7 +24,9 @@ app.use((req, res, next) => {
   next();
 });
 
-interface UploadedImageInput {
+const PDF_MAX_QUESTIONS = 25;
+
+interface UploadedFileInput {
   data: string;
   mimeType: string;
 }
@@ -44,12 +46,12 @@ function getGenAIClient(): GoogleGenAI {
   });
 }
 
-function normalizeImageParts(images: UploadedImageInput[]) {
-  return images.map((img) => {
-    const cleanBase64 = img.data.includes(',') ? img.data.split(',')[1] : img.data;
+function normalizeMediaParts(files: UploadedFileInput[]) {
+  return files.map((file) => {
+    const cleanBase64 = file.data.includes(',') ? file.data.split(',')[1] : file.data;
     return {
       inlineData: {
-        mimeType: img.mimeType || 'image/jpeg',
+        mimeType: file.mimeType || 'image/jpeg',
         data: cleanBase64,
       },
     };
@@ -67,41 +69,49 @@ app.post('/api/ocr/extract', async (req: Request, res: Response) => {
       answerKeyImages,
       defaultSubject,
     }: {
-      images?: UploadedImageInput[];
-      answerKeyImages?: UploadedImageInput[];
+      images?: UploadedFileInput[];
+      answerKeyImages?: UploadedFileInput[];
       defaultSubject?: string;
     } = req.body ?? {};
 
     if (!Array.isArray(images) || images.length === 0) {
-      res.status(400).json({ error: 'Please upload at least one question paper image.' });
+      res.status(400).json({ error: 'Please upload at least one question paper image or PDF.' });
       return;
     }
 
     if (images.length > 10) {
-      res.status(400).json({ error: 'Maximum 10 question paper images per OCR batch.' });
+      res.status(400).json({ error: 'Maximum 10 question paper files per OCR batch.' });
       return;
     }
 
     const ai = getGenAIClient();
 
-    const questionParts = normalizeImageParts(images);
+    const hasPdf = images.some((item) => item.mimeType === 'application/pdf');
+    const questionParts = normalizeMediaParts(images);
     const answerParts = Array.isArray(answerKeyImages) && answerKeyImages.length > 0
-      ? normalizeImageParts(answerKeyImages.slice(0, 6))
+      ? normalizeMediaParts(answerKeyImages.slice(0, 6))
       : [];
 
     const hasAnswerSheet = answerParts.length > 0;
     const promptText = [
-      'You are an academic exam digitization engine performing high-precision OCR on uploaded question paper images.',
+      hasPdf
+        ? 'You are an academic exam digitization and assessment engine analyzing uploaded PDF document(s) (which may be a full textbook/study chapter OR a printed MCQ question paper) and optional answer key files.'
+        : 'You are an academic exam digitization engine performing high-precision OCR on uploaded question paper images.',
+      hasPdf
+        ? `CRITICAL PDF LIMIT: Return AT MOST ${PDF_MAX_QUESTIONS} questions total (NEVER return more than ${PDF_MAX_QUESTIONS} questions). If the PDF is a full study chapter without pre-written MCQs, generate up to ${PDF_MAX_QUESTIONS} balanced, exam-grade MCQs spanning all major concepts in the chapter (with verified correctIndex 0-3 and concise explanations). If the PDF is an existing question paper with more than ${PDF_MAX_QUESTIONS} questions, select/extract the first or most representative ${PDF_MAX_QUESTIONS} questions only.`
+        : '',
       hasAnswerSheet
-        ? 'The first group of images are question paper pages. The final group of images are answer key sheets—match every question number to its correct option (0=A, 1=B, 2=C, 3=D).'
+        ? 'The first group of files are the chapter/question paper pages. The final group of files are answer key sheets—match every question number to its correct option (0=A, 1=B, 2=C, 3=D).'
+        : hasPdf
+        ? 'If answers are marked or printed in the PDF, use them; if generating MCQs from chapter material, compute and set the exact correctIndex (0=A, 1=B, 2=C, 3=D).'
         : 'Read all MCQ questions from the uploaded question paper images. If correct answers are marked/circled/ticked or printed at the bottom, set correctIndex (0=A, 1=B, 2=C, 3=D); otherwise set correctIndex to -1.',
       defaultSubject ? `Default subject hint: ${defaultSubject}.` : '',
       'Rules:',
       '1. Preserve mathematical expressions, units, and chemical formulas clearly in plain Unicode text.',
-      '2. Extract exactly 4 options per MCQ in order A, B, C, D, stripping leading "A.", "(a)", "1)" prefixes from the option text.',
-      '3. If a question has fewer than 4 options in the image, pad or infer only what is printed; if more than 4, take the 4 primary options.',
+      '2. Extract or write exactly 4 options per MCQ in order A, B, C, D, stripping leading "A.", "(a)", "1)" prefixes from the option text.',
+      '3. If a printed question has fewer than 4 options, infer or pad concisely; if more than 4, take the 4 primary options.',
       '4. Assign a concise 1-3 word topic label (e.g. "Kinematics", "Organic Chemistry", "Quadratic Equations") and difficulty ("Easy", "Medium", or "Hard") to each question for student analytics.',
-      '5. Provide a concise 1-2 sentence explanation if the correct answer is known or clearly solvable.',
+      '5. Provide a concise 1-2 sentence explanation if the correct answer is known or solvable.',
     ]
       .filter(Boolean)
       .join('\n');
@@ -119,7 +129,7 @@ app.post('/api/ocr/extract', async (req: Request, res: Response) => {
           properties: {
             suggestedTitle: {
               type: Type.STRING,
-              description: 'Concise exam title inferred from the paper header or subject.',
+              description: 'Concise exam title inferred from the paper or chapter header.',
             },
             suggestedSubject: {
               type: Type.STRING,
@@ -161,12 +171,20 @@ app.post('/api/ocr/extract', async (req: Request, res: Response) => {
 
     if (!parsed || !Array.isArray(parsed.questions) || parsed.questions.length === 0) {
       res.status(422).json({
-        error: 'No MCQ questions could be detected in the uploaded image. Please try a clearer image.',
+        error: 'No MCQ questions could be generated or detected in the uploaded file. Please try a clearer file.',
       });
       return;
     }
 
-    res.json(parsed);
+    if (hasPdf && parsed.questions.length > PDF_MAX_QUESTIONS) {
+      parsed.questions = parsed.questions.slice(0, PDF_MAX_QUESTIONS);
+    }
+
+    res.json({
+      ...parsed,
+      pdfCapped: hasPdf,
+      maxQuestions: hasPdf ? PDF_MAX_QUESTIONS : undefined,
+    });
   } catch (error) {
     console.error('OCR extraction failed:', error);
     const message = error instanceof Error ? error.message : 'OCR processing failed.';
@@ -180,23 +198,23 @@ app.post('/api/ocr/answer-key', async (req: Request, res: Response) => {
       images,
       questionNumbers,
     }: {
-      images?: UploadedImageInput[];
+      images?: UploadedFileInput[];
       questionNumbers?: number[];
     } = req.body ?? {};
 
     if (!Array.isArray(images) || images.length === 0) {
-      res.status(400).json({ error: 'Please upload at least one answer key image.' });
+      res.status(400).json({ error: 'Please upload at least one answer key image or PDF.' });
       return;
     }
 
     const ai = getGenAIClient();
-    const imageParts = normalizeImageParts(images.slice(0, 6));
+    const imageParts = normalizeMediaParts(images.slice(0, 6));
     const expectedList = Array.isArray(questionNumbers) && questionNumbers.length > 0
       ? `Expected question numbers: ${questionNumbers.join(', ')}.`
       : '';
 
     const promptText = [
-      'Perform OCR on the uploaded answer key image(s) (printed table, OMR grid, or handwritten key).',
+      'Perform OCR on the uploaded answer key image(s) or PDF (printed table, OMR grid, or handwritten key).',
       expectedList,
       'Return each question number mapped to correctIndex (0=A, 1=B, 2=C, 3=D) and any printed solution/explanation text if present.',
     ]

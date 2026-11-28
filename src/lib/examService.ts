@@ -16,9 +16,9 @@ import type { User } from 'firebase/auth';
 import {
   auth,
   BOOTSTRAPPED_ADMIN_EMAIL,
-  db,
   handleFirestoreError,
   OperationType,
+  requireDb,
 } from './firebase';
 import type {
   AnswerEntry,
@@ -45,6 +45,7 @@ function sortByTimestampDesc<T extends { updatedAt?: unknown; createdAt?: unknow
 }
 
 export async function syncUserProfile(user: User): Promise<void> {
+  const db = requireDb();
   const path = `users/${user.uid}`;
   const ref = doc(db, 'users', user.uid);
   try {
@@ -85,6 +86,7 @@ export async function checkIsAdmin(user: User | null): Promise<boolean> {
   }
   const path = `admins/${user.uid}`;
   try {
+    const db = requireDb();
     const snap = await getDoc(doc(db, 'admins', user.uid));
     return snap.exists();
   } catch {
@@ -96,6 +98,7 @@ export function subscribePublishedTests(
   onData: (tests: MockTest[]) => void,
   onError?: (err: Error) => void,
 ): Unsubscribe {
+  const db = requireDb();
   const path = 'tests';
   const q = query(collection(db, path), where('status', '==', 'published'));
   return onSnapshot(
@@ -118,6 +121,7 @@ export function subscribeAllTestsAdmin(
   onData: (tests: MockTest[]) => void,
   onError?: (err: Error) => void,
 ): Unsubscribe {
+  const db = requireDb();
   const path = 'tests';
   return onSnapshot(
     collection(db, path),
@@ -140,6 +144,7 @@ export function subscribeMyAttempts(
   onData: (attempts: TestAttempt[]) => void,
   onError?: (err: Error) => void,
 ): Unsubscribe {
+  const db = requireDb();
   const path = 'attempts';
   const q = query(collection(db, path), where('userId', '==', userId));
   return onSnapshot(
@@ -162,6 +167,7 @@ export function subscribeAllAttemptsAdmin(
   onData: (attempts: TestAttempt[]) => void,
   onError?: (err: Error) => void,
 ): Unsubscribe {
+  const db = requireDb();
   const path = 'attempts';
   return onSnapshot(
     collection(db, path),
@@ -180,6 +186,7 @@ export function subscribeAllAttemptsAdmin(
 }
 
 export async function getTestAnswerKeyAdmin(testId: string): Promise<AnswerEntry[]> {
+  const db = requireDb();
   const path = `tests/${testId}/answerKeys/key`;
   try {
     const snap = await getDoc(doc(db, 'tests', testId, 'answerKeys', 'key'));
@@ -207,7 +214,8 @@ export interface SaveTestPayload {
 }
 
 export async function saveMockTestWithKey(payload: SaveTestPayload): Promise<string> {
-  const user = auth.currentUser;
+  const db = requireDb();
+  const user = auth?.currentUser;
   if (!user) throw new Error('You must be signed in as an admin.');
 
   const testId = payload.existingTestId || `test_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -324,6 +332,7 @@ export async function updateTestSettingsAdmin(
     applyMarksToAllQuestions?: boolean;
   },
 ): Promise<void> {
+  const db = requireDb();
   const path = `tests/${test.id}`;
   const cleanMarks = Math.max(1, Math.min(100, Number(settings.marksPerQuestion) || 1));
   const updatedQuestions = settings.applyMarksToAllQuestions
@@ -352,6 +361,7 @@ export async function updateTestSettingsAdmin(
 }
 
 export async function toggleTestStatus(test: MockTest, nextStatus: 'draft' | 'published'): Promise<void> {
+  const db = requireDb();
   const path = `tests/${test.id}`;
   try {
     await updateDoc(doc(db, 'tests', test.id), {
@@ -364,6 +374,7 @@ export async function toggleTestStatus(test: MockTest, nextStatus: 'draft' | 'pu
 }
 
 export async function deleteMockTest(testId: string): Promise<void> {
+  const db = requireDb();
   const keyPath = `tests/${testId}/answerKeys/key`;
   const testPath = `tests/${testId}`;
   try {
@@ -384,7 +395,8 @@ export async function submitAndGradeTest(params: {
   questionTimes: Record<string, number>;
   totalTimeTakenSeconds: number;
 }): Promise<TestAttempt> {
-  const user = auth.currentUser;
+  const db = requireDb();
+  const user = auth?.currentUser;
   if (!user) {
     throw new Error('Please sign in to submit and view your instant analytics.');
   }
@@ -465,6 +477,7 @@ export async function submitAndGradeTest(params: {
 }
 
 export async function fetchAttemptsForTestAdmin(testId: string): Promise<TestAttempt[]> {
+  const db = requireDb();
   const path = 'attempts';
   try {
     const q = query(collection(db, path), where('testId', '==', testId));
