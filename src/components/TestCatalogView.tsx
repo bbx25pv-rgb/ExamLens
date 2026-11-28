@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowRight, BookOpen, CheckCircle2, Clock, FileText, Search, UploadCloud } from 'lucide-react';
+import { ArrowRight, BookOpen, CheckCircle2, Clock, FileText, LogIn, Search, UploadCloud } from 'lucide-react';
 import type { MockTest, TestAttempt } from '../types/exam';
 import heroStudyImg from '../assets/images/examlens_hero_study_1795837064334.jpg';
 
@@ -7,9 +7,10 @@ interface TestCatalogViewProps {
   tests: MockTest[];
   loading: boolean;
   myAttempts: TestAttempt[];
+  isSignedIn: boolean;
   isAdmin: boolean;
   onStartTest: (test: MockTest) => void;
-  onViewAttempt: (attempt: TestAttempt) => void;
+  onViewAttempt: (attempt: TestAttempt, initialView?: 'dashboard' | 'questions') => void;
   onGoToAdmin: () => void;
 }
 
@@ -19,6 +20,7 @@ export const TestCatalogView: React.FC<TestCatalogViewProps> = ({
   tests,
   loading,
   myAttempts,
+  isSignedIn,
   isAdmin,
   onStartTest,
   onViewAttempt,
@@ -155,7 +157,7 @@ export const TestCatalogView: React.FC<TestCatalogViewProps> = ({
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search mock tests..."
               aria-label="Search mock tests"
-              className="w-full min-h-[44px] pl-10 pr-4 py-2 bg-white border border-slate-200 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent"
+              className="w-full min-h-[44px] pl-10 pr-4 py-2 bg-white border border-slate-200 rounded-xl text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent"
             />
           </div>
         </div>
@@ -180,7 +182,9 @@ export const TestCatalogView: React.FC<TestCatalogViewProps> = ({
             </h2>
             <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
               {tests.length === 0
-                ? 'Admins can upload a question paper image in Admin Studio to digitize MCQs with OCR and publish them for students.'
+                ? isAdmin
+                  ? 'Upload a question paper image in Admin Studio to digitize MCQs with OCR and publish them for students.'
+                  : 'No mock tests have been published yet. Please check back soon.'
                 : 'Try clearing your search query or switching subject filters.'}
             </p>
             {tests.length === 0 && isAdmin && (
@@ -236,18 +240,30 @@ export const TestCatalogView: React.FC<TestCatalogViewProps> = ({
                     </div>
 
                     {prevAttempt && (
-                      <div className="mt-3 flex items-center justify-between text-xs text-emerald-700 bg-emerald-50/70 rounded-lg px-3 py-2">
-                        <span className="inline-flex items-center gap-1.5 font-medium">
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-700 bg-emerald-50/70 rounded-lg px-3 py-2">
+                        <span className="inline-flex items-center gap-1.5 font-medium min-w-0">
                           <CheckCircle2 className="w-4 h-4 shrink-0" />
-                          Last Score: <span className="font-mono tabular-nums">{prevAttempt.percentage}%</span>
+                          <span className="truncate">
+                            Last: <span className="font-mono tabular-nums">{prevAttempt.percentage}%</span>
+                          </span>
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => onViewAttempt(prevAttempt)}
-                          className="font-medium underline underline-offset-2 hover:text-emerald-900 cursor-pointer"
-                        >
-                          Review
-                        </button>
+                        <div className="flex items-center gap-2.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => onViewAttempt(prevAttempt, 'dashboard')}
+                            className="font-medium underline underline-offset-2 hover:text-emerald-900 cursor-pointer whitespace-nowrap"
+                          >
+                            Dashboard
+                          </button>
+                          <span className="text-emerald-300" aria-hidden="true">·</span>
+                          <button
+                            type="button"
+                            onClick={() => onViewAttempt(prevAttempt, 'questions')}
+                            className="font-semibold underline underline-offset-2 hover:text-emerald-900 cursor-pointer whitespace-nowrap"
+                          >
+                            Review Questions
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -258,8 +274,17 @@ export const TestCatalogView: React.FC<TestCatalogViewProps> = ({
                       onClick={() => onStartTest(test)}
                       className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white text-sm font-medium transition-all cursor-pointer"
                     >
-                      <span>{prevAttempt ? 'Retake Mock Test' : 'Start Mock Test'}</span>
-                      <ArrowRight className="w-4 h-4" />
+                      {!isSignedIn ? (
+                        <>
+                          <LogIn className="w-4 h-4" />
+                          <span>Sign In to Take Test</span>
+                        </>
+                      ) : (
+                        <>
+                          <span>{prevAttempt ? 'Retake Mock Test' : 'Start Mock Test'}</span>
+                          <ArrowRight className="w-4 h-4" />
+                        </>
+                      )}
                     </button>
                   </div>
                 </article>

@@ -11,6 +11,7 @@ import {
   LogIn,
   Plus,
   ShieldAlert,
+  SlidersHorizontal,
   Trash2,
   UploadCloud,
   X,
@@ -23,6 +24,7 @@ import {
   getTestAnswerKeyAdmin,
   saveMockTestWithKey,
   toggleTestStatus,
+  updateTestSettingsAdmin,
 } from '../lib/examService';
 import { formatDuration, formatTimestamp } from '../lib/grading';
 
@@ -69,12 +71,27 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
   const [durationMinutes, setDurationMinutes] = useState(30);
   const [marksPerQuestion, setMarksPerQuestion] = useState(4);
   const [negativeMarks, setNegativeMarks] = useState(1);
+  const [passingScorePercent, setPassingScorePercent] = useState(40);
+  const [shuffleQuestions, setShuffleQuestions] = useState(false);
+  const [shuffleOptions, setShuffleOptions] = useState(false);
   const [draftQuestions, setDraftQuestions] = useState<OcrDraftQuestion[]>([]);
   const [savingStatus, setSavingStatus] = useState<'draft' | 'published' | null>(null);
 
   // Manage & Analytics states
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [selectedAnalyticsTestId, setSelectedAnalyticsTestId] = useState<string>('all');
+  const [quickSettingsTestId, setQuickSettingsTestId] = useState<string | null>(null);
+  const [qsTitle, setQsTitle] = useState('');
+  const [qsSubject, setQsSubject] = useState('');
+  const [qsDescription, setQsDescription] = useState('');
+  const [qsDuration, setQsDuration] = useState(30);
+  const [qsMarks, setQsMarks] = useState(4);
+  const [qsNegative, setQsNegative] = useState(1);
+  const [qsPassing, setQsPassing] = useState(40);
+  const [qsShuffleQ, setQsShuffleQ] = useState(false);
+  const [qsShuffleOpt, setQsShuffleOpt] = useState(false);
+  const [qsApplyMarksToAll, setQsApplyMarksToAll] = useState(true);
+  const [qsSaving, setQsSaving] = useState(false);
 
   const paperInputRef = useRef<HTMLInputElement>(null);
   const keyInputRef = useRef<HTMLInputElement>(null);
@@ -326,6 +343,9 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
         durationMinutes,
         marksPerQuestion,
         negativeMarks,
+        passingScorePercent,
+        shuffleQuestions,
+        shuffleOptions,
         status: targetStatus,
         draftQuestions,
       });
@@ -350,6 +370,12 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
     }
   };
 
+  const handleApplyMarksToAllQuestions = (nextMarks?: number) => {
+    const targetMarks = Math.max(1, Math.min(100, Number(nextMarks ?? marksPerQuestion) || 1));
+    setDraftQuestions((prev) => prev.map((q) => ({ ...q, marks: targetMarks })));
+    setStatusNotice(`Applied +${targetMarks} marks to all ${draftQuestions.length} draft question(s).`);
+  };
+
   const handleLoadTestForEdit = async (test: MockTest) => {
     setOcrError(null);
     setStatusNotice(null);
@@ -363,6 +389,9 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
     setDurationMinutes(test.durationMinutes);
     setMarksPerQuestion(test.marksPerQuestion);
     setNegativeMarks(test.negativeMarks);
+    setPassingScorePercent(test.passingScorePercent ?? 40);
+    setShuffleQuestions(Boolean(test.shuffleQuestions));
+    setShuffleOptions(Boolean(test.shuffleOptions));
     setDraftQuestions(
       test.questions.map((q) => {
         const key = keyMap.get(q.id);
@@ -374,6 +403,55 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
       }),
     );
     setSubTab('ocr');
+  };
+
+  const handleOpenQuickSettings = (test: MockTest) => {
+    if (quickSettingsTestId === test.id) {
+      setQuickSettingsTestId(null);
+      return;
+    }
+    setOcrError(null);
+    setStatusNotice(null);
+    setQuickSettingsTestId(test.id);
+    setQsTitle(test.title);
+    setQsSubject(test.subject);
+    setQsDescription(test.description);
+    setQsDuration(test.durationMinutes);
+    setQsMarks(test.marksPerQuestion);
+    setQsNegative(test.negativeMarks);
+    setQsPassing(test.passingScorePercent ?? 40);
+    setQsShuffleQ(Boolean(test.shuffleQuestions));
+    setQsShuffleOpt(Boolean(test.shuffleOptions));
+    setQsApplyMarksToAll(true);
+  };
+
+  const handleSaveQuickSettings = async (test: MockTest) => {
+    if (qsTitle.trim().length < 2 || qsSubject.trim().length < 2) {
+      setOcrError('Test title and subject must each be at least 2 characters.');
+      return;
+    }
+    setQsSaving(true);
+    setOcrError(null);
+    try {
+      await updateTestSettingsAdmin(test, {
+        title: qsTitle,
+        subject: qsSubject,
+        description: qsDescription,
+        durationMinutes: qsDuration,
+        marksPerQuestion: qsMarks,
+        negativeMarks: qsNegative,
+        passingScorePercent: qsPassing,
+        shuffleQuestions: qsShuffleQ,
+        shuffleOptions: qsShuffleOpt,
+        applyMarksToAllQuestions: qsApplyMarksToAll,
+      });
+      setStatusNotice(`Updated settings for "${qsTitle.trim()}".`);
+      setQuickSettingsTestId(null);
+    } catch (err) {
+      setOcrError(err instanceof Error ? err.message : 'Failed to update test settings.');
+    } finally {
+      setQsSaving(false);
+    }
   };
 
   // Filtered analytics for Admin Analytics Tab
@@ -483,11 +561,11 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
           </p>
         </div>
 
-        <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl self-start sm:self-auto">
+        <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl self-start sm:self-auto max-w-full overflow-x-auto">
           <button
             type="button"
             onClick={() => setSubTab('ocr')}
-            className={`min-h-[40px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${
+            className={`min-h-[44px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
               subTab === 'ocr' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -496,7 +574,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
           <button
             type="button"
             onClick={() => setSubTab('manage')}
-            className={`min-h-[40px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap tabular-nums transition-colors cursor-pointer ${
+            className={`min-h-[44px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 tabular-nums transition-colors cursor-pointer ${
               subTab === 'manage' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -505,7 +583,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
           <button
             type="button"
             onClick={() => setSubTab('analytics')}
-            className={`min-h-[40px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap tabular-nums transition-colors cursor-pointer ${
+            className={`min-h-[44px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 tabular-nums transition-colors cursor-pointer ${
               subTab === 'analytics' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -573,12 +651,204 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
       {/* SUB-TAB 1: OCR UPLOAD & QUIZ EDITOR */}
       {subTab === 'ocr' && (
         <div className="space-y-6">
+          {/* Always-visible Test Settings Panel */}
+          <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-7 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+              <div>
+                <h2 className="font-display text-lg font-semibold text-slate-900">
+                  01. Test Settings (Time, Marking, Negative Marking &amp; Rules)
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Configure exam timer, positive/negative marking, passing score, and shuffling before or after scanning papers.
+                </p>
+              </div>
+              <div className="text-xs font-mono text-slate-700 bg-slate-100 px-3 py-1.5 rounded-lg tabular-nums shrink-0">
+                {durationMinutes} min · +{marksPerQuestion} / -{negativeMarks} · Pass ≥ {passingScorePercent}%
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">Test Title</label>
+                <input
+                  type="text"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="e.g. Physics Mechanics Mock Test 1"
+                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 text-base sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">Subject</label>
+                <input
+                  type="text"
+                  value={subject}
+                  onChange={(e) => setSubject(e.target.value)}
+                  placeholder="e.g. Physics"
+                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 text-base sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">Passing Score (%)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={passingScorePercent}
+                  onChange={(e) => setPassingScorePercent(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
+                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 font-mono text-base sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+
+              <div className="sm:col-span-2 lg:col-span-4">
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">Description / Exam Instructions</label>
+                <input
+                  type="text"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Topics covered or instructions shown to students"
+                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 text-base sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1">
+              {/* Time Limit */}
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                <label className="block text-xs font-semibold text-slate-800">
+                  Time Limit (Minutes)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={300}
+                  value={durationMinutes}
+                  onChange={(e) => setDurationMinutes(Math.max(1, Math.min(300, Number(e.target.value) || 30)))}
+                  className="w-full min-h-[42px] px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-mono text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+                <div className="flex flex-wrap gap-1.5">
+                  {[15, 30, 45, 60, 90, 120].map((mins) => (
+                    <button
+                      key={mins}
+                      type="button"
+                      onClick={() => setDurationMinutes(mins)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-mono border cursor-pointer ${
+                        durationMinutes === mins
+                          ? 'bg-blue-600 border-blue-600 text-white font-semibold'
+                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {mins}m
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Positive Marks */}
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-xs font-semibold text-slate-800">
+                    Marks / Correct Answer
+                  </label>
+                  {draftQuestions.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleApplyMarksToAllQuestions()}
+                      className="text-[11px] font-medium text-blue-700 hover:underline cursor-pointer"
+                    >
+                      Apply to all Qs
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={marksPerQuestion}
+                  onChange={(e) => setMarksPerQuestion(Math.max(1, Math.min(100, Number(e.target.value) || 1)))}
+                  className="w-full min-h-[42px] px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-mono text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+                <div className="flex flex-wrap gap-1.5">
+                  {[1, 2, 4, 5].map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setMarksPerQuestion(m)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-mono border cursor-pointer ${
+                        marksPerQuestion === m
+                          ? 'bg-blue-600 border-blue-600 text-white font-semibold'
+                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      +{m}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Negative Marking */}
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                <label className="block text-xs font-semibold text-slate-800">
+                  Negative Marks / Wrong Answer
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={50}
+                  step="0.25"
+                  value={negativeMarks}
+                  onChange={(e) => setNegativeMarks(Math.max(0, Math.min(50, Number(e.target.value) || 0)))}
+                  className="w-full min-h-[42px] px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-mono text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+                <div className="flex flex-wrap gap-1.5">
+                  {[0, 0.25, 0.33, 0.5, 1, 2].map((neg) => (
+                    <button
+                      key={neg}
+                      type="button"
+                      onClick={() => setNegativeMarks(neg)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-mono border cursor-pointer ${
+                        negativeMarks === neg
+                          ? 'bg-blue-600 border-blue-600 text-white font-semibold'
+                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {neg === 0 ? 'None' : `-${neg}`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Shuffling Toggles */}
+            <div className="flex flex-wrap items-center gap-6 pt-1">
+              <label className="inline-flex items-center gap-2.5 text-xs sm:text-sm text-slate-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={shuffleQuestions}
+                  onChange={(e) => setShuffleQuestions(e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                />
+                <span>Shuffle question order for each student</span>
+              </label>
+
+              <label className="inline-flex items-center gap-2.5 text-xs sm:text-sm text-slate-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={shuffleOptions}
+                  onChange={(e) => setShuffleOptions(e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                />
+                <span>Shuffle A/B/C/D options per question</span>
+              </label>
+            </div>
+          </section>
+
           {/* Upload Panel */}
           <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-7 space-y-6">
             <div className="flex items-center justify-between gap-4 flex-wrap">
               <div>
                 <h2 className="font-display text-lg font-semibold text-slate-900">
-                  01. Upload Question Paper & Answer Key Images
+                  02. Upload Question Paper &amp; Answer Key Images
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
                   Upload photos or screenshots of printed/handwritten MCQ pages. OCR converts them into structured digital questions.
@@ -749,10 +1019,10 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
                 <div>
                   <h2 className="font-display text-lg font-semibold text-slate-900">
-                    02. Review Questions & Verify Answer Key
+                    03. Review Questions &amp; Verify Answer Key
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                    {draftQuestions.length} Questions ·{' '}
+                    {draftQuestions.length} Questions · Total {draftQuestions.reduce((acc, q) => acc + (Number(q.marks) || marksPerQuestion), 0)} Marks ·{' '}
                     {unassignedAnswerCount === 0
                       ? 'All answer keys verified'
                       : `${unassignedAnswerCount} question(s) still need a correct option selected`}
@@ -781,74 +1051,6 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                     )}
                     <span>{answerOcrLoading ? 'Reading Answer Sheet...' : 'Scan Answer Key Sheet'}</span>
                   </button>
-                </div>
-              </div>
-
-              {/* Test Metadata Form */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">Test Title</label>
-                  <input
-                    type="text"
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    placeholder="e.g. Physics Mechanics Mock Test 1"
-                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">Subject</label>
-                  <input
-                    type="text"
-                    value={subject}
-                    onChange={(e) => setSubject(e.target.value)}
-                    placeholder="e.g. Physics"
-                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">Duration (Minutes)</label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={300}
-                    value={durationMinutes}
-                    onChange={(e) => setDurationMinutes(Number(e.target.value) || 30)}
-                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 font-mono text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">Short Description</label>
-                  <input
-                    type="text"
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    placeholder="Topics covered or instructions for students"
-                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">Marks / Question</label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={100}
-                    value={marksPerQuestion}
-                    onChange={(e) => setMarksPerQuestion(Number(e.target.value) || 1)}
-                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 font-mono text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">Negative Marks</label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={50}
-                    step="0.25"
-                    value={negativeMarks}
-                    onChange={(e) => setNegativeMarks(Math.max(0, Number(e.target.value) || 0))}
-                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 font-mono text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  />
                 </div>
               </div>
 
@@ -1051,86 +1253,240 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
             </div>
           ) : (
             adminTests.map((t) => (
-              <div key={t.id} className="p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2 text-xs text-slate-500 tabular-nums">
-                    <span className="font-medium text-blue-700">{t.subject}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{t.questionCount} Questions</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{t.durationMinutes} min</span>
-                    <span aria-hidden="true">·</span>
-                    <span className={t.status === 'published' ? 'text-emerald-700 font-medium' : 'text-amber-700 font-medium'}>
-                      {t.status === 'published' ? 'Published' : 'Draft'}
-                    </span>
-                  </div>
-                  <h3 className="font-display text-lg font-semibold text-slate-900">{t.title}</h3>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void handleLoadTestForEdit(t)}
-                    className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer"
-                  >
-                    <Edit3 className="w-3.5 h-3.5" />
-                    <span>Edit</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void toggleTestStatus(t, t.status === 'published' ? 'draft' : 'published')
-                    }
-                    className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer"
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                    <span>{t.status === 'published' ? 'Unpublish' : 'Publish'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedAnalyticsTestId(t.id);
-                      setSubTab('analytics');
-                    }}
-                    className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer"
-                  >
-                    <BarChart3 className="w-3.5 h-3.5" />
-                    <span>Analytics</span>
-                  </button>
-
-                  {confirmDeleteId === t.id ? (
-                    <div className="inline-flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void deleteMockTest(t.id);
-                          setConfirmDeleteId(null);
-                        }}
-                        className="min-h-[40px] px-3 py-2 rounded-xl bg-red-600 text-white text-xs font-medium cursor-pointer"
-                      >
-                        Confirm Delete
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(null)}
-                        className="min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-600 cursor-pointer"
-                      >
-                        Cancel
-                      </button>
+              <div key={t.id} className="p-5 space-y-4">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 text-xs text-slate-500 tabular-nums flex-wrap">
+                      <span className="font-medium text-blue-700">{t.subject}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{t.questionCount} Questions</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{t.durationMinutes} min</span>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        +{t.marksPerQuestion} / {t.negativeMarks > 0 ? `-${t.negativeMarks}` : '0'} neg
+                      </span>
+                      {typeof t.passingScorePercent === 'number' && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>Pass {t.passingScorePercent}%</span>
+                        </>
+                      )}
+                      <span aria-hidden="true">·</span>
+                      <span className={t.status === 'published' ? 'text-emerald-700 font-medium' : 'text-amber-700 font-medium'}>
+                        {t.status === 'published' ? 'Published' : 'Draft'}
+                      </span>
                     </div>
-                  ) : (
+                    <h3 className="font-display text-lg font-semibold text-slate-900">{t.title}</h3>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setConfirmDeleteId(t.id)}
-                      className="min-h-[40px] inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-medium text-red-600 hover:bg-red-50 cursor-pointer"
+                      onClick={() => handleOpenQuickSettings(t)}
+                      className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-medium cursor-pointer ${
+                        quickSettingsTestId === t.id
+                          ? 'border-blue-600 bg-blue-50 text-blue-700'
+                          : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+                      }`}
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Delete</span>
+                      <SlidersHorizontal className="w-3.5 h-3.5" />
+                      <span>Settings</span>
                     </button>
-                  )}
+
+                    <button
+                      type="button"
+                      onClick={() => void handleLoadTestForEdit(t)}
+                      className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>Edit Questions</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void toggleTestStatus(t, t.status === 'published' ? 'draft' : 'published')
+                      }
+                      className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      <span>{t.status === 'published' ? 'Unpublish' : 'Publish'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedAnalyticsTestId(t.id);
+                        setSubTab('analytics');
+                      }}
+                      className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer"
+                    >
+                      <BarChart3 className="w-3.5 h-3.5" />
+                      <span>Analytics</span>
+                    </button>
+
+                    {confirmDeleteId === t.id ? (
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void deleteMockTest(t.id);
+                            setConfirmDeleteId(null);
+                          }}
+                          className="min-h-[40px] px-3 py-2 rounded-xl bg-red-600 text-white text-xs font-medium cursor-pointer"
+                        >
+                          Confirm Delete
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-600 cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(t.id)}
+                        className="min-h-[40px] inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-medium text-red-600 hover:bg-red-50 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Delete</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
+
+                {quickSettingsTestId === t.id && (
+                  <div className="p-4 sm:p-5 rounded-xl bg-slate-50 border border-slate-200 space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-medium text-slate-700 mb-1">Test Title</label>
+                        <input
+                          type="text"
+                          value={qsTitle}
+                          onChange={(e) => setQsTitle(e.target.value)}
+                          className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-sm text-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">Subject</label>
+                        <input
+                          type="text"
+                          value={qsSubject}
+                          onChange={(e) => setQsSubject(e.target.value)}
+                          className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-sm text-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">Time Limit (min)</label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={300}
+                          value={qsDuration}
+                          onChange={(e) => setQsDuration(Math.max(1, Math.min(300, Number(e.target.value) || 30)))}
+                          className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-mono text-sm text-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">Marks / Question</label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={100}
+                          value={qsMarks}
+                          onChange={(e) => setQsMarks(Math.max(1, Math.min(100, Number(e.target.value) || 1)))}
+                          className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-mono text-sm text-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">Negative Marks</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={50}
+                          step="0.25"
+                          value={qsNegative}
+                          onChange={(e) => setQsNegative(Math.max(0, Math.min(50, Number(e.target.value) || 0)))}
+                          className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-mono text-sm text-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">Passing Score (%)</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={qsPassing}
+                          onChange={(e) => setQsPassing(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
+                          className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-mono text-sm text-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">Description</label>
+                        <input
+                          type="text"
+                          value={qsDescription}
+                          onChange={(e) => setQsDescription(e.target.value)}
+                          className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-sm text-slate-900"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
+                      <div className="flex flex-wrap items-center gap-4 text-xs text-slate-700">
+                        <label className="inline-flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={qsShuffleQ}
+                            onChange={(e) => setQsShuffleQ(e.target.checked)}
+                            className="w-4 h-4 rounded border-slate-300 text-blue-600"
+                          />
+                          <span>Shuffle Questions</span>
+                        </label>
+                        <label className="inline-flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={qsShuffleOpt}
+                            onChange={(e) => setQsShuffleOpt(e.target.checked)}
+                            className="w-4 h-4 rounded border-slate-300 text-blue-600"
+                          />
+                          <span>Shuffle Options</span>
+                        </label>
+                        <label className="inline-flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={qsApplyMarksToAll}
+                            onChange={(e) => setQsApplyMarksToAll(e.target.checked)}
+                            className="w-4 h-4 rounded border-slate-300 text-blue-600"
+                          />
+                          <span>Update marks on all questions</span>
+                        </label>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setQuickSettingsTestId(null)}
+                          className="min-h-[38px] px-3.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={qsSaving}
+                          onClick={() => void handleSaveQuickSettings(t)}
+                          className="min-h-[38px] px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                        >
+                          {qsSaving ? 'Saving...' : 'Save Settings'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             ))
           )}

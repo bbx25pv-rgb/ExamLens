@@ -11,7 +11,7 @@ interface StudentDashboardViewProps {
   testsById: Map<string, MockTest>;
   loading: boolean;
   onSignIn: () => void;
-  onSelectAttempt: (attempt: TestAttempt) => void;
+  onSelectAttempt: (attempt: TestAttempt, initialView?: 'dashboard' | 'questions') => void;
   onBrowseTests: () => void;
 }
 
@@ -139,13 +139,15 @@ export const StudentDashboardView: React.FC<StudentDashboardViewProps> = ({
 
         <div className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100">
           {attempts.map((att) => (
-            <button
+            <div
               key={att.id}
-              type="button"
-              onClick={() => onSelectAttempt(att)}
-              className="w-full text-left p-4 sm:p-5 hover:bg-slate-50/80 transition-colors flex items-center justify-between gap-4 cursor-pointer first:rounded-t-2xl last:rounded-b-2xl"
+              className="p-4 sm:p-5 hover:bg-slate-50/70 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-4 first:rounded-t-2xl last:rounded-b-2xl"
             >
-              <div className="min-w-0 space-y-1">
+              <button
+                type="button"
+                onClick={() => onSelectAttempt(att, 'dashboard')}
+                className="flex-1 text-left min-w-0 space-y-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-lg"
+              >
                 <div className="flex items-center gap-2 text-xs text-slate-500">
                   <span className="font-medium text-blue-700">{att.testSubject}</span>
                   <span aria-hidden="true">·</span>
@@ -162,10 +164,10 @@ export const StudentDashboardView: React.FC<StudentDashboardViewProps> = ({
                 <div className="text-xs text-slate-600 tabular-nums">
                   {att.correctCount} correct · {att.wrongCount} wrong · {att.skippedCount} skipped · Accuracy {att.accuracy}%
                 </div>
-              </div>
+              </button>
 
-              <div className="flex items-center gap-3 shrink-0 tabular-nums">
-                <div className="text-right">
+              <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0 tabular-nums">
+                <div className="text-left sm:text-right">
                   <div className="font-mono text-lg sm:text-xl font-bold text-slate-900">
                     {att.percentage}%
                   </div>
@@ -173,9 +175,26 @@ export const StudentDashboardView: React.FC<StudentDashboardViewProps> = ({
                     {att.score}/{att.totalMarks}
                   </div>
                 </div>
-                <ChevronRight className="w-5 h-5 text-slate-400" />
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onSelectAttempt(att, 'questions')}
+                    className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-800 whitespace-nowrap cursor-pointer"
+                  >
+                    Review Questions
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSelectAttempt(att, 'dashboard')}
+                    aria-label={`Open score dashboard for ${att.testTitle}`}
+                    className="min-h-[44px] w-11 inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 cursor-pointer"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
-            </button>
+            </div>
           ))}
         </div>
       </div>
@@ -240,14 +259,14 @@ export const StudentDashboardView: React.FC<StudentDashboardViewProps> = ({
             Percentage scores across your latest mock tests
           </p>
 
-          <div className="h-52 flex items-end gap-3 pt-4 border-b border-slate-200 pb-2">
+          <div className="h-52 flex items-end gap-2.5 sm:gap-3 pt-4 border-b border-slate-200 pb-2 overflow-x-auto">
             {trendAttempts.map((att, idx) => (
               <button
                 key={att.id}
                 type="button"
-                onClick={() => onSelectAttempt(att)}
+                onClick={() => onSelectAttempt(att, 'dashboard')}
                 title={`${att.testTitle}: ${att.percentage}%`}
-                className="flex-1 h-full flex flex-col justify-end items-center gap-2 group cursor-pointer"
+                className="flex-1 min-w-[34px] h-full flex flex-col justify-end items-center gap-2 group cursor-pointer"
               >
                 <span className="font-mono text-[11px] font-semibold text-slate-700 tabular-nums">
                   {att.percentage}%

@@ -24,6 +24,9 @@ export interface MockTest {
   durationMinutes: number;
   marksPerQuestion: number;
   negativeMarks: number;
+  passingScorePercent?: number;
+  shuffleQuestions?: boolean;
+  shuffleOptions?: boolean;
   questionCount: number;
   totalMarks: number;
   status: 'draft' | 'published';

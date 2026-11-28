@@ -71,7 +71,8 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'title', 'subject', 'description', 'durationMinutes',
-          'marksPerQuestion', 'negativeMarks', 'questionCount', 'totalMarks',
+          'marksPerQuestion', 'negativeMarks', 'passingScorePercent',
+          'shuffleQuestions', 'shuffleOptions', 'questionCount', 'totalMarks',
           'status', 'questions', 'createdBy', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
@@ -82,6 +83,9 @@ service cloud.firestore {
         data.durationMinutes is number && data.durationMinutes >= 1 && data.durationMinutes <= 300 &&
         data.marksPerQuestion is number && data.marksPerQuestion >= 1 && data.marksPerQuestion <= 100 &&
         data.negativeMarks is number && data.negativeMarks >= 0 && data.negativeMarks <= 50 &&
+        (!('passingScorePercent' in data) || (data.passingScorePercent is number && data.passingScorePercent >= 0 && data.passingScorePercent <= 100)) &&
+        (!('shuffleQuestions' in data) || data.shuffleQuestions is bool) &&
+        (!('shuffleOptions' in data) || data.shuffleOptions is bool) &&
         data.questionCount is int && data.questionCount >= 1 && data.questionCount <= 150 &&
         data.totalMarks is number && data.totalMarks >= 1 && data.totalMarks <= 15000 &&
         data.status in ['draft', 'published'] &&
@@ -211,7 +215,8 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'subject', 'description', 'durationMinutes',
-          'marksPerQuestion', 'negativeMarks', 'questionCount',
+          'marksPerQuestion', 'negativeMarks', 'passingScorePercent',
+          'shuffleQuestions', 'shuffleOptions', 'questionCount',
           'totalMarks', 'status', 'questions', 'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(testId);

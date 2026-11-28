@@ -20,7 +20,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { Navbar, type AppTab } from './components/Navbar';
 import { TestCatalogView } from './components/TestCatalogView';
 import { QuizRunnerView } from './components/QuizRunnerView';
-import { ResultAnalyticsView } from './components/ResultAnalyticsView';
+import { ResultAnalyticsView, type ResultViewSection } from './components/ResultAnalyticsView';
 import { StudentDashboardView } from './components/StudentDashboardView';
 import { AdminStudioView } from './components/AdminStudioView';
 import { AuthModal } from './components/AuthModal';
@@ -50,6 +50,8 @@ function ExamLensApp() {
   const [activeTest, setActiveTest] = useState<MockTest | null>(null);
   const [activeAttempt, setActiveAttempt] = useState<TestAttempt | null>(null);
   const [activeAttemptTest, setActiveAttemptTest] = useState<MockTest | undefined>(undefined);
+  const [activeAttemptInitialView, setActiveAttemptInitialView] =
+    useState<ResultViewSection>('dashboard');
   const [submittingQuiz, setSubmittingQuiz] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -145,6 +147,12 @@ function ExamLensApp() {
     };
   }, [authReady, user, isAdmin]);
 
+  useEffect(() => {
+    if (authReady && !isAdmin && activeTab === 'admin') {
+      setActiveTab('tests');
+    }
+  }, [authReady, isAdmin, activeTab]);
+
   const testsById = useMemo(() => {
     const map = new Map<string, MockTest>();
     for (const t of publishedTests) map.set(t.id, t);
@@ -189,13 +197,18 @@ function ExamLensApp() {
   }, []);
 
   const handleSelectTab = (tab: AppTab) => {
+    if (tab === 'admin' && !isAdmin) return;
     setActiveTest(null);
     setActiveAttempt(null);
     setActiveTab(tab);
     window.scrollTo({ top: 0, behavior: 'instant' });
   };
 
-  const handleStartTest = (test: MockTest) => {
+  const handleStartTest = async (test: MockTest) => {
+    if (!user || !user.emailVerified) {
+      const signedInUser = await handleOpenAuthModal();
+      if (!signedInUser || !signedInUser.emailVerified) return;
+    }
     setSubmitError(null);
     setActiveAttempt(null);
     setActiveTest(test);
@@ -218,6 +231,7 @@ function ExamLensApp() {
       });
       setActiveAttemptTest(activeTest);
       setActiveTest(null);
+      setActiveAttemptInitialView('dashboard');
       setActiveAttempt(attempt);
       window.scrollTo({ top: 0, behavior: 'instant' });
     } catch (err) {
@@ -229,9 +243,14 @@ function ExamLensApp() {
     }
   };
 
-  const handleOpenAttempt = (attempt: TestAttempt, explicitTest?: MockTest) => {
+  const handleOpenAttempt = (
+    attempt: TestAttempt,
+    explicitTest?: MockTest,
+    initialView: ResultViewSection = 'dashboard',
+  ) => {
     setActiveTest(null);
     setActiveAttemptTest(explicitTest ?? testsById.get(attempt.testId));
+    setActiveAttemptInitialView(initialView);
     setActiveAttempt(attempt);
     window.scrollTo({ top: 0, behavior: 'instant' });
   };
@@ -240,7 +259,7 @@ function ExamLensApp() {
   const unverifiedSignedInUser = user && !user.emailVerified ? user : null;
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
+    <div className="min-h-[100dvh] bg-slate-50 text-slate-900 flex flex-col">
       <Navbar
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
@@ -307,7 +326,7 @@ function ExamLensApp() {
         </div>
       )}
 
-      <main className={`flex-1 ${isInQuiz ? '' : 'pb-20 md:pb-12'}`}>
+      <main className={`flex-1 ${isInQuiz ? '' : 'pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:pb-12'}`}>
         {activeTest ? (
           <QuizRunnerView
             test={activeTest}
@@ -322,18 +341,18 @@ function ExamLensApp() {
           <ResultAnalyticsView
             attempt={activeAttempt}
             test={activeAttemptTest ?? testsById.get(activeAttempt.testId)}
+            initialView={activeAttemptInitialView}
             onBack={() => setActiveAttempt(null)}
             onRetake={(t) => handleStartTest(t)}
           />
-        ) : activeTab === 'tests' ? (
-          <TestCatalogView
-            tests={publishedTests}
-            loading={testsLoading}
-            myAttempts={myAttempts}
+        ) : activeTab === 'admin' && isAdmin && user && user.emailVerified ? (
+          <AdminStudioView
+            user={user}
             isAdmin={isAdmin}
-            onStartTest={handleStartTest}
-            onViewAttempt={(att) => handleOpenAttempt(att)}
-            onGoToAdmin={() => handleSelectTab('admin')}
+            adminTests={adminTests}
+            allAttempts={allAttempts}
+            onSignIn={() => void handleOpenAuthModal()}
+            onInspectAttempt={(att, t) => handleOpenAttempt(att, t, 'dashboard')}
           />
         ) : activeTab === 'results' || activeTab === 'analytics' ? (
           <StudentDashboardView
@@ -343,17 +362,19 @@ function ExamLensApp() {
             testsById={testsById}
             loading={attemptsLoading}
             onSignIn={() => void handleOpenAuthModal()}
-            onSelectAttempt={(att) => handleOpenAttempt(att)}
+            onSelectAttempt={(att, initialView) => handleOpenAttempt(att, undefined, initialView)}
             onBrowseTests={() => handleSelectTab('tests')}
           />
         ) : (
-          <AdminStudioView
-            user={user && user.emailVerified ? user : null}
+          <TestCatalogView
+            tests={publishedTests}
+            loading={testsLoading}
+            myAttempts={myAttempts}
+            isSignedIn={Boolean(user && user.emailVerified)}
             isAdmin={isAdmin}
-            adminTests={adminTests}
-            allAttempts={allAttempts}
-            onSignIn={() => void handleOpenAuthModal()}
-            onInspectAttempt={(att, t) => handleOpenAttempt(att, t)}
+            onStartTest={(t) => void handleStartTest(t)}
+            onViewAttempt={(att, initialView) => handleOpenAttempt(att, undefined, initialView)}
+            onGoToAdmin={() => handleSelectTab('admin')}
           />
         )}
       </main>

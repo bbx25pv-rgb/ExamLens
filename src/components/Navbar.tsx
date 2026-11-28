@@ -29,19 +29,23 @@ export const Navbar: React.FC<NavbarProps> = ({
     { id: 'tests', label: 'Mock Tests', mobileLabel: 'Tests', icon: <FileText className="w-5 h-5" /> },
     { id: 'results', label: 'My Results', mobileLabel: 'Results', icon: <ClipboardCheck className="w-5 h-5" /> },
     { id: 'analytics', label: 'Analytics', mobileLabel: 'Analytics', icon: <BarChart3 className="w-5 h-5" /> },
-    {
-      id: 'admin',
-      label: isAdmin ? 'Admin Studio' : 'Admin',
-      mobileLabel: 'Admin',
-      icon: <UploadCloud className="w-5 h-5" />,
-    },
+    ...(isAdmin
+      ? [
+          {
+            id: 'admin' as const,
+            label: 'Admin Studio',
+            mobileLabel: 'Admin',
+            icon: <UploadCloud className="w-5 h-5" />,
+          },
+        ]
+      : []),
   ];
 
   return (
     <>
       {/* Top Bar Contract: 3 zones separated by gap-8 */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 md:h-16 flex items-center justify-between gap-8">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 md:h-16 flex items-center justify-between gap-3 sm:gap-8">
           {/* Zone 1: Brand wordmark (single text element) */}
           <button
             type="button"
@@ -107,10 +111,10 @@ export const Navbar: React.FC<NavbarProps> = ({
       {/* Mobile Bottom Thumb-Zone Navigation */}
       {!hideMobileBottomBar && (
         <nav
-          className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe"
+          className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-[env(safe-area-inset-bottom,0px)]"
           aria-label="Mobile Navigation"
         >
-          <div className="grid grid-cols-4 h-14">
+          <div className={`grid min-h-[56px] ${isAdmin ? 'grid-cols-4' : 'grid-cols-3'}`}>
             {navItems.map((item) => {
               const isActive = activeTab === item.id;
               return (

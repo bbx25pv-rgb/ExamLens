@@ -67,7 +67,7 @@ export const FirebaseConnectModal: React.FC<FirebaseConnectModalProps> = ({ isOp
       aria-modal="true"
       aria-labelledby="firebase-connect-title"
     >
-      <div className="w-full sm:max-w-lg bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 p-6 shadow-xl">
+      <div className="w-full sm:max-w-lg bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 p-6 pb-[max(1.5rem,env(safe-area-inset-bottom,0px))] shadow-xl max-h-[92dvh] overflow-y-auto">
         <div className="w-10 h-1.5 bg-slate-300 rounded-full mx-auto mb-4 sm:hidden" />
 
         <div className="flex items-start justify-between gap-4 mb-4">
@@ -123,7 +123,7 @@ export const FirebaseConnectModal: React.FC<FirebaseConnectModalProps> = ({ isOp
               value={inputValue}
               onChange={(e) => setInputValue(e.target.value)}
               placeholder='AIzaSy... or {"apiKey":"...","projectId":"..."}'
-              className="w-full p-3 bg-white border border-slate-200 rounded-xl font-mono text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full p-3 bg-white border border-slate-200 rounded-xl font-mono text-base sm:text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </div>
 

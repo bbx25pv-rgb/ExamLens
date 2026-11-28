@@ -199,6 +199,9 @@ export interface SaveTestPayload {
   durationMinutes: number;
   marksPerQuestion: number;
   negativeMarks: number;
+  passingScorePercent?: number;
+  shuffleQuestions?: boolean;
+  shuffleOptions?: boolean;
   status: 'draft' | 'published';
   draftQuestions: OcrDraftQuestion[];
 }
@@ -236,6 +239,13 @@ export async function saveMockTestWithKey(payload: SaveTestPayload): Promise<str
   const keyRef = doc(db, 'tests', testId, 'answerKeys', 'key');
   const testPath = `tests/${testId}`;
 
+  const passingScorePercent = Math.max(
+    0,
+    Math.min(100, Number(payload.passingScorePercent ?? 40)),
+  );
+  const shuffleQuestions = Boolean(payload.shuffleQuestions);
+  const shuffleOptions = Boolean(payload.shuffleOptions);
+
   try {
     const existingSnap = payload.existingTestId ? await getDoc(testRef) : null;
 
@@ -247,6 +257,9 @@ export async function saveMockTestWithKey(payload: SaveTestPayload): Promise<str
         durationMinutes: Math.max(1, Math.min(300, Math.round(payload.durationMinutes))),
         marksPerQuestion: Math.max(1, Math.min(100, Number(payload.marksPerQuestion))),
         negativeMarks: Math.max(0, Math.min(50, Number(payload.negativeMarks))),
+        passingScorePercent,
+        shuffleQuestions,
+        shuffleOptions,
         questionCount,
         totalMarks,
         status: payload.status,
@@ -262,6 +275,9 @@ export async function saveMockTestWithKey(payload: SaveTestPayload): Promise<str
         durationMinutes: Math.max(1, Math.min(300, Math.round(payload.durationMinutes))),
         marksPerQuestion: Math.max(1, Math.min(100, Number(payload.marksPerQuestion))),
         negativeMarks: Math.max(0, Math.min(50, Number(payload.negativeMarks))),
+        passingScorePercent,
+        shuffleQuestions,
+        shuffleOptions,
         questionCount,
         totalMarks,
         status: payload.status,
@@ -290,6 +306,48 @@ export async function saveMockTestWithKey(payload: SaveTestPayload): Promise<str
     return testId;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, testPath);
+  }
+}
+
+export async function updateTestSettingsAdmin(
+  test: MockTest,
+  settings: {
+    title: string;
+    subject: string;
+    description: string;
+    durationMinutes: number;
+    marksPerQuestion: number;
+    negativeMarks: number;
+    passingScorePercent: number;
+    shuffleQuestions: boolean;
+    shuffleOptions: boolean;
+    applyMarksToAllQuestions?: boolean;
+  },
+): Promise<void> {
+  const path = `tests/${test.id}`;
+  const cleanMarks = Math.max(1, Math.min(100, Number(settings.marksPerQuestion) || 1));
+  const updatedQuestions = settings.applyMarksToAllQuestions
+    ? test.questions.map((q) => ({ ...q, marks: cleanMarks }))
+    : test.questions;
+  const totalMarks = updatedQuestions.reduce((acc, q) => acc + q.marks, 0);
+
+  try {
+    await updateDoc(doc(db, 'tests', test.id), {
+      title: settings.title.trim().slice(0, 160),
+      subject: settings.subject.trim().slice(0, 80),
+      description: settings.description.trim().slice(0, 500),
+      durationMinutes: Math.max(1, Math.min(300, Math.round(settings.durationMinutes))),
+      marksPerQuestion: cleanMarks,
+      negativeMarks: Math.max(0, Math.min(50, Number(settings.negativeMarks) || 0)),
+      passingScorePercent: Math.max(0, Math.min(100, Number(settings.passingScorePercent) || 0)),
+      shuffleQuestions: Boolean(settings.shuffleQuestions),
+      shuffleOptions: Boolean(settings.shuffleOptions),
+      questions: updatedQuestions,
+      totalMarks,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 

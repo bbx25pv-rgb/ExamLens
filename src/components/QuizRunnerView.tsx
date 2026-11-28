@@ -51,10 +51,38 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const autoSubmittedRef = useRef(false);
 
-  const questions = test.questions;
+  const isSignedIn = Boolean(user && user.emailVerified);
+
+  const questions = useMemo(() => {
+    const list = [...test.questions];
+    if (test.shuffleQuestions) {
+      for (let i = list.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [list[i], list[j]] = [list[j], list[i]];
+      }
+    }
+    return list;
+  }, [test.id, test.questions, test.shuffleQuestions]);
+
+  const optionOrderByQId = useMemo(() => {
+    const map: Record<string, number[]> = {};
+    for (const q of questions) {
+      const order = [0, 1, 2, 3];
+      if (test.shuffleOptions) {
+        for (let i = order.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [order[i], order[j]] = [order[j], order[i]];
+        }
+      }
+      map[q.id] = order;
+    }
+    return map;
+  }, [questions, test.shuffleOptions]);
+
   const currentQuestion = questions[currentIndex];
 
   useEffect(() => {
+    if (!isSignedIn || !currentQuestion) return;
     const timer = window.setInterval(() => {
       setElapsedSeconds((prev) => prev + 1);
       setSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
@@ -67,10 +95,27 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
       }
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [currentIndex, questions]);
+  }, [currentIndex, questions, isSignedIn, currentQuestion]);
 
   useEffect(() => {
-    if (secondsLeft === 0 && !autoSubmittedRef.current && user && !submitting) {
+    if (!isSignedIn || confirmOpen || paletteOpen || questions.length <= 1) return;
+    const handleKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+        return;
+      }
+      if (e.key === 'ArrowRight') {
+        setCurrentIndex((i) => Math.min(questions.length - 1, i + 1));
+      } else if (e.key === 'ArrowLeft') {
+        setCurrentIndex((i) => Math.max(0, i - 1));
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [isSignedIn, confirmOpen, paletteOpen, questions.length]);
+
+  useEffect(() => {
+    if (secondsLeft === 0 && !autoSubmittedRef.current && isSignedIn && !submitting) {
       autoSubmittedRef.current = true;
       void onSubmit({
         selections,
@@ -79,7 +124,7 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
         totalTimeTakenSeconds: elapsedSeconds,
       });
     }
-  }, [secondsLeft, user, submitting, selections, markedIds, questionTimes, elapsedSeconds, onSubmit]);
+  }, [secondsLeft, isSignedIn, submitting, selections, markedIds, questionTimes, elapsedSeconds, onSubmit]);
 
   const counts = useMemo(() => {
     let answered = 0;
@@ -136,6 +181,39 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
   const isLowTime = secondsLeft <= 120;
   const progressPct = questions.length > 0 ? Math.round((counts.answered / questions.length) * 100) : 0;
 
+  if (!isSignedIn) {
+    return (
+      <div className="max-w-lg mx-auto px-4 py-14">
+        <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center shadow-sm">
+          <LogIn className="w-10 h-10 text-blue-600 mx-auto mb-3" />
+          <h2 className="font-display text-xl font-bold text-slate-900">
+            Sign In Required to Start Test
+          </h2>
+          <p className="mt-2 text-sm text-slate-600 leading-relaxed">
+            Please sign in with a verified account to attempt <span className="font-medium text-slate-900">{test.title}</span> and save your instant analytics.
+          </p>
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={onExit}
+              className="min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-medium text-slate-700 cursor-pointer"
+            >
+              Back to Tests
+            </button>
+            <button
+              type="button"
+              onClick={() => void onSignIn()}
+              className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold cursor-pointer"
+            >
+              <LogIn className="w-4 h-4" />
+              <span>Sign In / Sign Up</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (!currentQuestion) {
     return (
       <div className="max-w-xl mx-auto p-6 text-center">
@@ -155,21 +233,21 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
   const isMarked = Boolean(markedIds[currentQuestion.id]);
 
   return (
-    <div className="min-h-[calc(100vh-3.5rem)] pb-24 md:pb-10 bg-slate-50">
+    <div className="min-h-[calc(100dvh-3.5rem)] pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-10 bg-slate-50">
       {/* Compact Sticky Quiz Status Bar (<= 56px) */}
       <div className="sticky top-14 md:top-16 z-20 bg-white border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-13 flex items-center justify-between gap-3">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 min-h-[52px] py-1.5 flex items-center justify-between gap-2 sm:gap-3">
           <button
             type="button"
             onClick={onExit}
-            className="min-h-[40px] inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 shrink-0 cursor-pointer"
+            className="min-h-[44px] inline-flex items-center gap-1 sm:gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 shrink-0 cursor-pointer"
           >
             <ChevronLeft className="w-4 h-4" />
             <span>Exit</span>
           </button>
 
-          <div className="min-w-0 text-center">
-            <p className="text-xs sm:text-sm font-semibold text-slate-900 truncate max-w-[160px] sm:max-w-md">
+          <div className="min-w-0 text-center flex-1">
+            <p className="text-xs sm:text-sm font-semibold text-slate-900 truncate max-w-[130px] min-[400px]:max-w-[200px] sm:max-w-md mx-auto">
               {test.title}
             </p>
             <p className="text-[11px] text-slate-500 font-mono tabular-nums">
@@ -246,15 +324,16 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
 
           {/* Tactile MCQ Options */}
           <div className="mt-6 space-y-3" role="radiogroup" aria-label={`Question ${currentQuestion.number} options`}>
-            {currentQuestion.options.map((optText, idx) => {
-              const isSelected = selectedOpt === idx;
+            {(optionOrderByQId[currentQuestion.id] || [0, 1, 2, 3]).map((origIdx, displayIdx) => {
+              const optText = currentQuestion.options[origIdx] ?? '';
+              const isSelected = selectedOpt === origIdx;
               return (
                 <button
-                  key={idx}
+                  key={origIdx}
                   type="button"
                   role="radio"
                   aria-checked={isSelected}
-                  onClick={() => handleSelectOption(idx)}
+                  onClick={() => handleSelectOption(origIdx)}
                   className={`w-full min-h-[54px] text-left p-3.5 sm:p-4 rounded-xl border transition-all flex items-start gap-3.5 cursor-pointer active:scale-[0.995] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                     isSelected
                       ? 'border-blue-600 bg-blue-50/70 text-slate-900'
@@ -268,7 +347,7 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
                         : 'bg-slate-100 text-slate-700'
                     }`}
                   >
-                    {OPTION_LETTERS[idx]}
+                    {OPTION_LETTERS[displayIdx]}
                   </span>
                   <span className="text-sm sm:text-base leading-snug pt-0.5">{optText}</span>
                 </button>
@@ -394,13 +473,13 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
       </div>
 
       {/* Mobile Bottom Thumb-Zone Quiz Action Bar */}
-      <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 px-3 py-2 pb-safe">
-        <div className="flex items-center justify-between gap-2">
+      <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 px-2.5 sm:px-4 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom,0px))]">
+        <div className="flex items-center justify-between gap-1.5 sm:gap-2">
           <button
             type="button"
             disabled={currentIndex === 0}
             onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
-            className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-white disabled:opacity-40 text-xs font-medium text-slate-700 inline-flex items-center gap-1 cursor-pointer"
+            className="min-h-[44px] px-2.5 sm:px-3 rounded-xl border border-slate-200 bg-white disabled:opacity-40 text-xs font-medium text-slate-700 inline-flex items-center gap-1 shrink-0 cursor-pointer"
           >
             <ChevronLeft className="w-4 h-4" />
             <span>Prev</span>
@@ -454,7 +533,7 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
       {/* Mobile Question Palette Bottom Sheet */}
       {paletteOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end lg:hidden">
-          <div className="w-full bg-white rounded-t-3xl p-5 max-h-[80vh] overflow-y-auto">
+          <div className="w-full bg-white rounded-t-3xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] max-h-[82dvh] overflow-y-auto">
             <div className="w-10 h-1.5 bg-slate-300 rounded-full mx-auto mb-4" />
             <div className="flex items-center justify-between mb-4">
               <h3 className="font-display text-base font-semibold text-slate-900">
@@ -509,7 +588,7 @@ export const QuizRunnerView: React.FC<QuizRunnerViewProps> = ({
       {/* Submit Confirmation Modal */}
       {confirmOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 p-6 shadow-xl">
+          <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 p-6 shadow-xl max-h-[90dvh] overflow-y-auto">
             <h3 className="font-display text-lg font-semibold text-slate-900">
               Submit Mock Test?
             </h3>
