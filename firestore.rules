@@ -199,7 +199,7 @@ service cloud.firestore {
 
     // Mock Tests collection (questions without correct answers)
     match /tests/{testId} {
-      allow get: if isValidId(testId) && (existing().status == 'published' || isAdmin());
+      allow get: if isValidId(testId) && ((resource != null && existing().status == 'published') || isAdmin());
       allow list: if resource.data.status == 'published' || isAdmin();
       allow create: if isAdmin() &&
         isValidId(testId) &&
@@ -256,7 +256,12 @@ service cloud.firestore {
     // Immutable submission receipts unlocking answer keys for grading
     match /submissions/{submissionId} {
       allow get: if isValidId(submissionId) &&
-        (isAdmin() || (isVerified() && existing().userId == request.auth.uid));
+        (isAdmin() || (isVerified() && (
+          (resource == null &&
+            submissionId.size() > request.auth.uid.size() + 1 &&
+            submissionId[0:(request.auth.uid.size() + 1)] == (request.auth.uid + '_')) ||
+          (resource != null && existing().userId == request.auth.uid)
+        )));
       allow list: if isAdmin() || (isVerified() && resource.data.userId == request.auth.uid);
       allow create: if isVerified() &&
         isValidId(submissionId) &&

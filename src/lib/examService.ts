@@ -386,24 +386,35 @@ export async function submitAndGradeTest(params: {
 }): Promise<TestAttempt> {
   const user = auth.currentUser;
   if (!user) {
-    throw new Error('Please sign in with Google to submit and view your instant analytics.');
+    throw new Error('Please sign in to submit and view your instant analytics.');
+  }
+  if (!user.emailVerified) {
+    throw new Error('Please verify your email address before submitting your test.');
   }
 
   const { test, selections, markedIds, questionTimes, totalTimeTakenSeconds } = params;
   const submissionId = `${user.uid}_${test.id}`;
+  const submissionPath = `submissions/${submissionId}`;
   const subRef = doc(db, 'submissions', submissionId);
 
+  let alreadySubmitted = false;
   try {
     const existingSub = await getDoc(subRef);
-    if (!existingSub.exists()) {
+    alreadySubmitted = existingSub.exists();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, submissionPath);
+  }
+
+  if (!alreadySubmitted) {
+    try {
       await setDoc(subRef, {
         userId: user.uid,
         testId: test.id,
         submittedAt: serverTimestamp(),
       });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, submissionPath);
     }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `submissions/${submissionId}`);
   }
 
   let answers: AnswerEntry[] = [];
@@ -418,6 +429,11 @@ export async function submitAndGradeTest(params: {
     handleFirestoreError(error, OperationType.GET, keyPath);
   }
 
+  const cleanName =
+    (user.displayName || user.email?.split('@')[0] || 'Student').trim().slice(0, 120) || 'Student';
+  const rawEmail = (user.email || '').trim();
+  const cleanEmail = (rawEmail.length >= 3 ? rawEmail : `${user.uid}@user.local`).slice(0, 256);
+
   const attemptId = `att_${user.uid.slice(0, 8)}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const graded = gradeAttempt({
     attemptId,
@@ -428,8 +444,8 @@ export async function submitAndGradeTest(params: {
     questionTimes,
     totalTimeTakenSeconds,
     userId: user.uid,
-    studentName: user.displayName || user.email?.split('@')[0] || 'Student',
-    studentEmail: user.email || 'student@example.com',
+    studentName: cleanName,
+    studentEmail: cleanEmail,
   });
 
   const attemptPath = `attempts/${attemptId}`;
