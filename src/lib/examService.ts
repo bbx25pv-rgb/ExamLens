@@ -4,6 +4,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -15,7 +16,7 @@ import {
 import type { User } from 'firebase/auth';
 import {
   auth,
-  BOOTSTRAPPED_ADMIN_EMAIL,
+  getSafeApiBaseUrl,
   handleFirestoreError,
   OperationType,
   requireDb,
@@ -78,17 +79,40 @@ export async function syncUserProfile(user: User): Promise<void> {
 }
 
 export async function checkIsAdmin(user: User | null): Promise<boolean> {
-  if (!user) return false;
-  const userEmail = (user.email || '').trim().toLowerCase();
-  const adminEmail = BOOTSTRAPPED_ADMIN_EMAIL.trim().toLowerCase();
-  if (user.emailVerified && userEmail && userEmail === adminEmail) {
-    return true;
+  if (!user || !user.emailVerified) return false;
+
+  // 1. Prefer server-verified admin status check (keeps admin email & logic off the client)
+  try {
+    const idToken = await user.getIdToken();
+    const apiBase = getSafeApiBaseUrl();
+    const resp = await fetch(`${apiBase}/api/auth/admin-status`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+      },
+    });
+    const contentType = resp.headers.get('content-type') || '';
+    if (resp.ok && contentType.includes('application/json')) {
+      const data = (await resp.json()) as { isAdmin?: boolean };
+      return Boolean(data.isAdmin);
+    }
+  } catch {
+    // Fall back to Firestore rule check below when running without backend
   }
-  const path = `admins/${user.uid}`;
+
+  // 2. Fallback: verify against Firestore /admins/{uid} or admin-only draft test list rule
   try {
     const db = requireDb();
-    const snap = await getDoc(doc(db, 'admins', user.uid));
-    return snap.exists();
+    const adminDoc = await getDoc(doc(db, 'admins', user.uid));
+    if (adminDoc.exists()) return true;
+
+    const draftCheck = query(
+      collection(db, 'tests'),
+      where('status', '==', 'draft'),
+      limit(1),
+    );
+    await getDocs(draftCheck);
+    return true;
   } catch {
     return false;
   }

@@ -74,15 +74,16 @@ The repository includes `.github/workflows/deploy-pages.yml` to build and publis
    - `VITE_FIREBASE_MESSAGING_SENDER_ID`
    - `VITE_FIREBASE_APP_ID`
    - `VITE_FIREBASE_FIRESTORE_DATABASE_ID`
-   - Optional: `VITE_ADMIN_EMAIL` and `VITE_API_BASE_URL` (URL of your deployed Express OCR backend, e.g. on Render or Cloud Run).
+   - Optional: `VITE_API_BASE_URL` (HTTPS URL of your deployed Express OCR backend, e.g. on Render or Cloud Run).
 3. In **Firebase Console > Authentication > Settings > Authorized domains**, add `<your-username>.github.io`.
+4. On your backend server (Render/Cloud Run), set `ALLOWED_ORIGINS=https://<your-username>.github.io` and `ADMIN_EMAIL` in server environment variables so CORS and admin OCR verification work securely without exposing secrets in GitHub.
 
 ### Option B: Full-Stack Hosting (Frontend + Gemini OCR Backend)
 
 Because ExamLens runs server-side OCR routes (`/api/ocr/extract` and `/api/ocr/answer-key`) to keep `GEMINI_API_KEY` private, deploy the full stack to a Node.js or container host connected to your GitHub repository:
 
-- **Render**: Connect your GitHub repo using `render.yaml` and set `GEMINI_API_KEY` + `VITE_FIREBASE_*` in Environment Variables.
-- **Railway / Fly.io / Google Cloud Run**: Deploy with `Dockerfile` and set `GEMINI_API_KEY` + `VITE_FIREBASE_*` build/runtime environment variables.
+- **Render**: Connect your GitHub repo using `render.yaml` and set `GEMINI_API_KEY`, `ADMIN_EMAIL`, `ALLOWED_ORIGINS`, and `VITE_FIREBASE_*` in Environment Variables.
+- **Railway / Fly.io / Google Cloud Run**: Deploy with `Dockerfile` and set `GEMINI_API_KEY`, `ADMIN_EMAIL`, `ALLOWED_ORIGINS`, and `VITE_FIREBASE_*` build/runtime environment variables.
 
 ### Firebase Setup Checklist for Public Hosting
 

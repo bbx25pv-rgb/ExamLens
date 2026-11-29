@@ -118,46 +118,26 @@ export const Navbar: React.FC<NavbarProps> = ({
     setExpandedChapters((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  const renderThemeToggle = (compact = false) => (
-    <div
-      className="inline-flex items-center p-0.5 rounded-lg bg-[var(--el-subtle)] border border-[var(--el-border)] shrink-0"
-      role="group"
-      aria-label="Black and White theme toggle"
-    >
+  const renderThemeToggle = () => {
+    const isDark = theme === 'dark';
+    const nextTheme: ThemeMode = isDark ? 'light' : 'dark';
+    const label = isDark ? 'Switch to White (Light) mode' : 'Switch to Black (Dark) mode';
+    return (
       <button
         type="button"
-        onClick={() => onToggleTheme('dark')}
-        aria-pressed={theme === 'dark'}
-        title="Black (Dark) Mode"
-        className={`inline-flex items-center gap-1 rounded-md text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
-          compact ? 'px-2 py-1 min-h-[30px]' : 'px-2.5 py-1 min-h-[32px]'
-        } ${
-          theme === 'dark'
-            ? 'bg-[#1D1B38] text-white shadow-sm border border-[#7568F3]/60'
-            : 'text-[var(--el-text-muted)] hover:text-[var(--el-text)]'
-        }`}
+        onClick={() => onToggleTheme(nextTheme)}
+        aria-label={label}
+        title={label}
+        className="w-9 h-9 min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-xl border border-[var(--el-border)] bg-[var(--el-subtle)] hover:bg-[var(--el-subtle-hover)] text-[var(--el-text)] transition-all cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7B6EF6]"
       >
-        <Moon className="w-3.5 h-3.5 shrink-0" />
-        <span>Black</span>
+        {isDark ? (
+          <Sun className="w-4 h-4 text-amber-300" />
+        ) : (
+          <Moon className="w-4 h-4 text-slate-800" />
+        )}
       </button>
-      <button
-        type="button"
-        onClick={() => onToggleTheme('light')}
-        aria-pressed={theme === 'light'}
-        title="White (Light) Mode"
-        className={`inline-flex items-center gap-1 rounded-md text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
-          compact ? 'px-2 py-1 min-h-[30px]' : 'px-2.5 py-1 min-h-[32px]'
-        } ${
-          theme === 'light'
-            ? 'bg-white text-slate-950 shadow-sm border border-slate-300'
-            : 'text-[var(--el-text-muted)] hover:text-[var(--el-text)]'
-        }`}
-      >
-        <Sun className="w-3.5 h-3.5 shrink-0" />
-        <span>White</span>
-      </button>
-    </div>
-  );
+    );
+  };
 
   const renderVerticalSidebarContent = (onCloseDrawer?: () => void) => (
     <div className="flex flex-col h-full bg-[var(--el-sidebar)] text-[var(--el-text)]">
@@ -176,7 +156,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         </button>
 
         <div className="flex items-center gap-1.5">
-          {renderThemeToggle(true)}
+          {renderThemeToggle()}
           {onCloseDrawer && (
             <button
               type="button"
@@ -492,7 +472,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {renderThemeToggle(true)}
+            {renderThemeToggle()}
             {user ? (
               <button
                 type="button"

@@ -95,7 +95,7 @@ export const FirebaseConnectModal: React.FC<FirebaseConnectModalProps> = ({ isOp
         </div>
 
         <p className="text-xs text-[var(--el-text-sec)] leading-relaxed mb-4">
-          Project ID <code className="font-mono bg-[var(--el-subtle)] text-[var(--el-accent-text)] px-1.5 py-0.5 rounded">gen-lang-client-0506951691</code> and Firestore DB are pre-selected automatically. Paste your Firebase Web API Key below (or paste the full JSON config if using a custom Firebase project).
+          Paste your Firebase web config JSON (or your Firebase Web API Key when project settings are already configured in the environment) to connect this browser session.
         </p>
 
         {errorMsg && (

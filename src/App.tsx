@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
-import { auth, isFirebaseConfigured, testConnection } from './lib/firebase';
+import { auth, formatSafeErrorMessage, isFirebaseConfigured, testConnection } from './lib/firebase';
 import {
   checkIsAdmin,
   submitAndGradeTest,
@@ -146,7 +146,7 @@ function ExamLensApp() {
       },
       (err) => {
         setTestsLoading(false);
-        setConnectionError(err.message || 'Unable to connect to Firestore.');
+        setConnectionError(formatSafeErrorMessage(err, 'Unable to connect to Firestore.'));
       },
     );
     return () => unsub();
@@ -281,7 +281,7 @@ function ExamLensApp() {
       window.scrollTo({ top: 0, behavior: 'instant' });
     } catch (err) {
       setSubmitError(
-        err instanceof Error ? err.message : 'Could not submit test. Please try again.',
+        formatSafeErrorMessage(err, 'Could not submit test. Please try again.'),
       );
     } finally {
       setSubmittingQuiz(false);

@@ -10,6 +10,10 @@ services:
         value: production
       - key: GEMINI_API_KEY
         sync: false
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
       - key: VITE_FIREBASE_API_KEY
         sync: false
       - key: VITE_FIREBASE_AUTH_DOMAIN

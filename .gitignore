@@ -11,3 +11,8 @@ coverage/
 firebase-applet-config.json
 .vscode/
 .idea/
+.aistudio/
+*.pem
+*.key
+*serviceAccount*.json
+*firebase-adminsdk*.json

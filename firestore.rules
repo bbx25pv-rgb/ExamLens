@@ -28,7 +28,9 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
-      return isVerified() && request.auth.token.email == 'bbx25.pv@gmail.com';
+      return isVerified() &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'bbx25.pv@gmail.com';
     }
 
     function isAdmin() {
@@ -93,6 +95,7 @@ service cloud.firestore {
         data.questions is list &&
         data.questions.size() >= 1 &&
         data.questions.size() <= 150 &&
+        data.questionCount == data.questions.size() &&
         data.questions[0] is map &&
         isValidId(data.createdBy) &&
         data.createdAt is timestamp &&
@@ -154,6 +157,7 @@ service cloud.firestore {
         data.wrongCount is int && data.wrongCount >= 0 && data.wrongCount <= 150 &&
         data.skippedCount is int && data.skippedCount >= 0 && data.skippedCount <= 150 &&
         data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 150 &&
+        (data.correctCount + data.wrongCount + data.skippedCount) == data.totalQuestions &&
         data.timeTakenSeconds is int && data.timeTakenSeconds >= 0 && data.timeTakenSeconds <= 36000 &&
         data.durationMinutes is number && data.durationMinutes >= 1 && data.durationMinutes <= 300 &&
         data.topicStats is list && data.topicStats.size() <= 50 &&
@@ -161,6 +165,7 @@ service cloud.firestore {
         data.difficultyStats is list && data.difficultyStats.size() <= 10 &&
         (data.difficultyStats.size() == 0 || data.difficultyStats[0] is map) &&
         data.responses is list && data.responses.size() >= 1 && data.responses.size() <= 150 &&
+        data.responses.size() == data.totalQuestions &&
         data.responses[0] is map &&
         data.status == 'completed' &&
         data.createdAt is timestamp;
@@ -239,6 +244,7 @@ service cloud.firestore {
           keyId == 'key' &&
           exists(/databases/$(database)/documents/tests/$(testId)) &&
           isValidAnswerKey(incoming(), testId) &&
+          incoming().answers.size() == get(/databases/$(database)/documents/tests/$(testId)).data.questionCount &&
           incoming().createdBy == request.auth.uid &&
           incoming().updatedAt == request.time;
         allow update: if isAdmin() &&
@@ -247,6 +253,7 @@ service cloud.firestore {
           keyId == 'key' &&
           exists(/databases/$(database)/documents/tests/$(testId)) &&
           isValidAnswerKey(incoming(), testId) &&
+          incoming().answers.size() == get(/databases/$(database)/documents/tests/$(testId)).data.questionCount &&
           incoming().createdBy == existing().createdBy &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly(['answers', 'updatedAt']);
@@ -275,7 +282,7 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(submissionId);
     }
 
-    // Graded Student Attempts
+    // Graded Student Attempts (strictly validated against parent Test document)
     match /attempts/{attemptId} {
       allow get: if isValidId(attemptId) &&
         (isAdmin() || (isVerified() && existing().userId == request.auth.uid));
@@ -286,7 +293,15 @@ service cloud.firestore {
         incoming().userId == request.auth.uid &&
         incoming().createdAt == request.time &&
         exists(/databases/$(database)/documents/tests/$(incoming().testId)) &&
-        exists(/databases/$(database)/documents/submissions/$(request.auth.uid + '_' + incoming().testId));
+        exists(/databases/$(database)/documents/submissions/$(request.auth.uid + '_' + incoming().testId)) &&
+        (get(/databases/$(database)/documents/tests/$(incoming().testId)).data.status == 'published' || isAdmin()) &&
+        incoming().testTitle == get(/databases/$(database)/documents/tests/$(incoming().testId)).data.title &&
+        incoming().testSubject == get(/databases/$(database)/documents/tests/$(incoming().testId)).data.subject &&
+        incoming().totalQuestions == get(/databases/$(database)/documents/tests/$(incoming().testId)).data.questionCount &&
+        incoming().totalMarks == get(/databases/$(database)/documents/tests/$(incoming().testId)).data.totalMarks &&
+        incoming().durationMinutes == get(/databases/$(database)/documents/tests/$(incoming().testId)).data.durationMinutes &&
+        incoming().score <= get(/databases/$(database)/documents/tests/$(incoming().testId)).data.totalMarks &&
+        incoming().score >= -(get(/databases/$(database)/documents/tests/$(incoming().testId)).data.questionCount * get(/databases/$(database)/documents/tests/$(incoming().testId)).data.negativeMarks) - 0.01;
       allow update: if false;
       allow delete: if isAdmin() && isValidId(attemptId);
     }

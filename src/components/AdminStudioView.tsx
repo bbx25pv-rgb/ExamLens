@@ -35,6 +35,7 @@ import {
   getTestChapter,
 } from '../lib/catalogTree';
 import { formatDuration, formatTimestamp } from '../lib/grading';
+import { formatSafeErrorMessage, getSafeApiBaseUrl } from '../lib/firebase';
 
 interface AdminStudioViewProps {
   user: User | null;
@@ -66,11 +67,6 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
   const [answerOcrLoading, setAnswerOcrLoading] = useState(false);
   const [ocrError, setOcrError] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
-  const [backendUrlInput, setBackendUrlInput] = useState<string>(() => {
-    if (typeof window === 'undefined') return '';
-    return window.localStorage.getItem('examlens_api_base_url') || '';
-  });
-  const [showBackendConfig, setShowBackendConfig] = useState(false);
 
   // Quiz Editor states
   const [editingTestId, setEditingTestId] = useState<string | undefined>(undefined);
@@ -169,20 +165,25 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
       setOcrError('Please upload at least one question paper image or chapter PDF first.');
       return;
     }
+    if (!user) {
+      setOcrError('Please sign in with your administrator account before running OCR.');
+      return;
+    }
+
     setOcrLoading(true);
     setOcrError(null);
     setStatusNotice(null);
 
-    const savedBase =
-      typeof window !== 'undefined'
-        ? window.localStorage.getItem('examlens_api_base_url') || ''
-        : '';
-    const apiBase = (savedBase || import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/$/, '');
+    const apiBase = getSafeApiBaseUrl();
 
     try {
+      const idToken = await user.getIdToken();
       const res = await fetch(`${apiBase}/api/ocr/extract`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
         body: JSON.stringify({
           images: paperImages.map((img) => ({ data: img.data, mimeType: img.mimeType })),
           answerKeyImages: answerKeyImages.map((img) => ({ data: img.data, mimeType: img.mimeType })),
@@ -191,9 +192,8 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
       });
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
-        setShowBackendConfig(true);
         throw new Error(
-          'OCR backend endpoint (/api/ocr/extract) is not reachable from static hosting. Set your deployed OCR server URL below or add questions manually.',
+          'OCR backend endpoint (/api/ocr/extract) is not reachable. Ensure the backend server is running or add questions manually.',
         );
       }
       const data = await res.json();
@@ -263,6 +263,10 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
 
   const handleApplyAnswerKeyImage = async (files: FileList | null) => {
     if (!files || files.length === 0 || draftQuestions.length === 0) return;
+    if (!user) {
+      setOcrError('Please sign in with your administrator account before running OCR.');
+      return;
+    }
     setAnswerOcrLoading(true);
     setOcrError(null);
 
@@ -272,14 +276,14 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
           .slice(0, 6)
           .map((f) => processQuestionFile(f)),
       );
-      const savedBase =
-        typeof window !== 'undefined'
-          ? window.localStorage.getItem('examlens_api_base_url') || ''
-          : '';
-      const apiBase = (savedBase || import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/$/, '');
+      const apiBase = getSafeApiBaseUrl();
+      const idToken = await user.getIdToken();
       const res = await fetch(`${apiBase}/api/ocr/answer-key`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
         body: JSON.stringify({
           images: processed.map((img) => ({ data: img.data, mimeType: img.mimeType })),
           questionNumbers: draftQuestions.map((q) => q.number),
@@ -287,9 +291,8 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
       });
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
-        setShowBackendConfig(true);
         throw new Error(
-          'Answer key OCR backend endpoint (/api/ocr/answer-key) is not reachable from static hosting. Set your deployed OCR server URL below or assign answer keys manually.',
+          'Answer key OCR backend endpoint (/api/ocr/answer-key) is not reachable. Ensure the backend server is running or assign answer keys manually.',
         );
       }
       const data = await res.json();
@@ -425,7 +428,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
       setDescription('');
       setSubTab('manage');
     } catch (err) {
-      setOcrError(err instanceof Error ? err.message : 'Failed to save mock test.');
+      setOcrError(formatSafeErrorMessage(err, 'Failed to save mock test.'));
     } finally {
       setSavingStatus(null);
     }
@@ -513,7 +516,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
       setStatusNotice(`Updated settings for "${qsTitle.trim()}".`);
       setQuickSettingsTestId(null);
     } catch (err) {
-      setOcrError(err instanceof Error ? err.message : 'Failed to update test settings.');
+      setOcrError(formatSafeErrorMessage(err, 'Failed to update test settings.'));
     } finally {
       setQsSaving(false);
     }
@@ -558,7 +561,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
       );
       setSelectedTestIdsForChapter([]);
     } catch (err) {
-      setOcrError(err instanceof Error ? err.message : 'Failed to assign tests to chapter.');
+      setOcrError(formatSafeErrorMessage(err, 'Failed to assign tests to chapter.'));
     } finally {
       setBulkAssigning(false);
     }
@@ -721,39 +724,6 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
               <X className="w-4 h-4" />
             </button>
           </div>
-          {showBackendConfig && (
-            <div className="pl-8 flex flex-wrap items-center gap-2">
-              <input
-                type="url"
-                value={backendUrlInput}
-                onChange={(e) => setBackendUrlInput(e.target.value)}
-                placeholder="https://your-examlens-server.onrender.com"
-                className="flex-1 min-w-[220px] min-h-[40px] px-3 py-1.5 bg-[var(--el-input)] border border-rose-400/50 dark:border-rose-500/35 rounded-lg text-xs font-mono text-[var(--el-text)] placeholder:text-[var(--el-text-muted)]"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  const cleaned = backendUrlInput.trim().replace(/\/$/, '');
-                  if (typeof window !== 'undefined') {
-                    if (cleaned) {
-                      window.localStorage.setItem('examlens_api_base_url', cleaned);
-                    } else {
-                      window.localStorage.removeItem('examlens_api_base_url');
-                    }
-                  }
-                  setOcrError(null);
-                  setStatusNotice(
-                    cleaned
-                      ? `OCR backend URL saved (${cleaned}). Try running OCR again.`
-                      : 'Cleared custom OCR backend URL.',
-                  );
-                }}
-                className="min-h-[40px] px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold cursor-pointer"
-              >
-                Save OCR Server URL
-              </button>
-            </div>
-          )}
         </div>
       )}
 

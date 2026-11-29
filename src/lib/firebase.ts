@@ -14,17 +14,6 @@ export interface FirebaseAppletConfig {
 
 const RUNTIME_CONFIG_STORAGE_KEY = 'examlens_firebase_config';
 
-// Non-secret project defaults so setting just VITE_FIREBASE_API_KEY (or pasting the API key)
-// auto-connects to this ExamLens Firebase project & Firestore database.
-const DEFAULT_PROJECT_METADATA: Omit<FirebaseAppletConfig, 'apiKey'> = {
-  projectId: 'gen-lang-client-0506951691',
-  authDomain: 'gen-lang-client-0506951691.firebaseapp.com',
-  firestoreDatabaseId: 'ai-studio-fa8f2377-5751-44af-877d-254806b76f60',
-  storageBucket: 'gen-lang-client-0506951691.firebasestorage.app',
-  messagingSenderId: '1057588526992',
-  appId: '1:1057588526992:web:848e693d3aa0d10cf0fd15',
-};
-
 function cleanString(value: unknown): string {
   if (typeof value !== 'string') return '';
   return value.trim().replace(/^["']|["']$/g, '').trim();
@@ -42,18 +31,44 @@ function readRuntimeConfig(): Partial<FirebaseAppletConfig> | null {
   }
 }
 
+const localConfigModules = import.meta.glob('../../firebase-applet-config.json', {
+  eager: true,
+}) as Record<string, { default?: FirebaseAppletConfig }>;
+
+const fileConfig = Object.values(localConfigModules)[0]?.default;
+const runtimeConfig = readRuntimeConfig();
+
 export function saveRuntimeFirebaseConfig(input: Partial<FirebaseAppletConfig> & { apiKey: string }): void {
   if (typeof window === 'undefined') return;
+  const projectId =
+    cleanString(input.projectId) ||
+    cleanString(import.meta.env.VITE_FIREBASE_PROJECT_ID) ||
+    cleanString(fileConfig?.projectId);
   const payload: FirebaseAppletConfig = {
     apiKey: cleanString(input.apiKey),
-    projectId: cleanString(input.projectId) || DEFAULT_PROJECT_METADATA.projectId,
-    authDomain: cleanString(input.authDomain) || DEFAULT_PROJECT_METADATA.authDomain,
+    projectId,
+    authDomain:
+      cleanString(input.authDomain) ||
+      cleanString(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN) ||
+      cleanString(fileConfig?.authDomain) ||
+      (projectId ? `${projectId}.firebaseapp.com` : ''),
     firestoreDatabaseId:
-      cleanString(input.firestoreDatabaseId) || DEFAULT_PROJECT_METADATA.firestoreDatabaseId,
-    storageBucket: cleanString(input.storageBucket) || DEFAULT_PROJECT_METADATA.storageBucket,
+      cleanString(input.firestoreDatabaseId) ||
+      cleanString(import.meta.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID) ||
+      cleanString(fileConfig?.firestoreDatabaseId) ||
+      '(default)',
+    storageBucket:
+      cleanString(input.storageBucket) ||
+      cleanString(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET) ||
+      cleanString(fileConfig?.storageBucket),
     messagingSenderId:
-      cleanString(input.messagingSenderId) || DEFAULT_PROJECT_METADATA.messagingSenderId,
-    appId: cleanString(input.appId) || DEFAULT_PROJECT_METADATA.appId,
+      cleanString(input.messagingSenderId) ||
+      cleanString(import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID) ||
+      cleanString(fileConfig?.messagingSenderId),
+    appId:
+      cleanString(input.appId) ||
+      cleanString(import.meta.env.VITE_FIREBASE_APP_ID) ||
+      cleanString(fileConfig?.appId),
   };
   window.localStorage.setItem(RUNTIME_CONFIG_STORAGE_KEY, JSON.stringify(payload));
 }
@@ -68,13 +83,6 @@ export function hasRuntimeFirebaseConfig(): boolean {
   return Boolean(cleanString(cfg?.apiKey));
 }
 
-const localConfigModules = import.meta.glob('../../firebase-applet-config.json', {
-  eager: true,
-}) as Record<string, { default?: FirebaseAppletConfig }>;
-
-const fileConfig = Object.values(localConfigModules)[0]?.default;
-const runtimeConfig = readRuntimeConfig();
-
 const resolvedApiKey =
   cleanString(import.meta.env.VITE_FIREBASE_API_KEY) ||
   cleanString(fileConfig?.apiKey) ||
@@ -83,43 +91,32 @@ const resolvedApiKey =
 const resolvedProjectId =
   cleanString(import.meta.env.VITE_FIREBASE_PROJECT_ID) ||
   cleanString(fileConfig?.projectId) ||
-  cleanString(runtimeConfig?.projectId) ||
-  DEFAULT_PROJECT_METADATA.projectId;
+  cleanString(runtimeConfig?.projectId);
 
 const firebaseConfig: FirebaseAppletConfig = {
-  apiKey: resolvedApiKey || 'placeholder-api-key',
+  apiKey: resolvedApiKey,
   authDomain:
     cleanString(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN) ||
     cleanString(fileConfig?.authDomain) ||
     cleanString(runtimeConfig?.authDomain) ||
-    (resolvedProjectId === DEFAULT_PROJECT_METADATA.projectId
-      ? DEFAULT_PROJECT_METADATA.authDomain
-      : `${resolvedProjectId}.firebaseapp.com`),
+    (resolvedProjectId ? `${resolvedProjectId}.firebaseapp.com` : ''),
   projectId: resolvedProjectId,
   storageBucket:
     cleanString(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET) ||
     cleanString(fileConfig?.storageBucket) ||
-    cleanString(runtimeConfig?.storageBucket) ||
-    (resolvedProjectId === DEFAULT_PROJECT_METADATA.projectId
-      ? DEFAULT_PROJECT_METADATA.storageBucket
-      : ''),
+    cleanString(runtimeConfig?.storageBucket),
   messagingSenderId:
     cleanString(import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID) ||
     cleanString(fileConfig?.messagingSenderId) ||
-    cleanString(runtimeConfig?.messagingSenderId) ||
-    (resolvedProjectId === DEFAULT_PROJECT_METADATA.projectId
-      ? DEFAULT_PROJECT_METADATA.messagingSenderId
-      : ''),
+    cleanString(runtimeConfig?.messagingSenderId),
   appId:
     cleanString(import.meta.env.VITE_FIREBASE_APP_ID) ||
     cleanString(fileConfig?.appId) ||
-    cleanString(runtimeConfig?.appId) ||
-    DEFAULT_PROJECT_METADATA.appId,
+    cleanString(runtimeConfig?.appId),
   firestoreDatabaseId:
     cleanString(import.meta.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID) ||
     cleanString(fileConfig?.firestoreDatabaseId) ||
     cleanString(runtimeConfig?.firestoreDatabaseId) ||
-    DEFAULT_PROJECT_METADATA.firestoreDatabaseId ||
     '(default)',
 };
 
@@ -144,7 +141,7 @@ if (isApiKeyPlausible) {
     initializedGoogleProvider = new GoogleAuthProvider();
   } catch (err) {
     initError = err instanceof Error ? err.message : String(err);
-    console.warn('Firebase initialization failed:', initError);
+    console.warn('Firebase initialization failed.');
     initializedApp = null;
     initializedDb = null;
     initializedAuth = null;
@@ -172,22 +169,26 @@ export function requireAuth() {
   return initializedAuth;
 }
 
-if (!isFirebaseConfigured && typeof window !== 'undefined') {
-  console.warn(
-    initError
-      ? `Firebase initialization error: ${initError}`
-      : 'Firebase API key is missing. Set VITE_FIREBASE_API_KEY in your build environment, provide firebase-applet-config.json, or click "Connect Firebase" in the app.',
-  );
+export function getSafeApiBaseUrl(): string {
+  const raw = cleanString(import.meta.env.VITE_API_BASE_URL);
+  if (!raw) return '';
+  if (raw.startsWith('/')) return raw.replace(/\/$/, '');
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'https:' || parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') {
+      return parsed.origin;
+    }
+  } catch {
+    // ignore invalid URL
+  }
+  return '';
 }
-
-export const BOOTSTRAPPED_ADMIN_EMAIL =
-  cleanString(import.meta.env.VITE_ADMIN_EMAIL) || 'bbx25.pv@gmail.com';
 
 export async function testConnection(): Promise<{ ok: boolean; error?: string }> {
   if (!isFirebaseConfigured || !db) {
     return {
       ok: false,
-      error: firebaseInitError || 'Firebase API key is not configured.',
+      error: firebaseInitError || 'Firebase configuration is incomplete.',
     };
   }
   try {
@@ -200,7 +201,6 @@ export async function testConnection(): Promise<{ ok: boolean; error?: string }>
         : '';
     const message = error instanceof Error ? error.message : String(error);
 
-    // permission-denied on /test/connection confirms live round-trip to Firestore
     if (code === 'permission-denied' || message.includes('Missing or insufficient permissions')) {
       return { ok: true };
     }
@@ -211,8 +211,7 @@ export async function testConnection(): Promise<{ ok: boolean; error?: string }>
       code === 'failed-precondition' ||
       message.toLowerCase().includes('api key')
     ) {
-      console.error('Firebase connectivity check failed:', message);
-      return { ok: false, error: message };
+      return { ok: false, error: 'Unable to reach Firestore database. Check your Firebase configuration.' };
     }
     return { ok: true };
   }
@@ -267,6 +266,26 @@ export function handleFirestoreError(
     operationType,
     path,
   };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  console.error('Firestore operation failed:', operationType, path, errInfo.error);
   throw new Error(JSON.stringify(errInfo));
+}
+
+export function formatSafeErrorMessage(error: unknown, fallback: string): string {
+  if (!(error instanceof Error)) return fallback;
+  const msg = error.message.trim();
+  if (!msg) return fallback;
+  if (msg.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(msg) as Partial<FirestoreErrorInfo>;
+      if (parsed && typeof parsed.error === 'string' && parsed.error) {
+        if (parsed.error.toLowerCase().includes('permission')) {
+          return 'You do not have permission to perform this action.';
+        }
+        return parsed.error;
+      }
+    } catch {
+      return fallback;
+    }
+  }
+  return msg;
 }
